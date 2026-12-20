@@ -1,6 +1,9 @@
-// AetherMesh Eklentisi: Kara Delik (Gargantua)
+// AetherMesh Eklentisi: Kara Delik (Gargantua) — Optimize Edilmiş Sıfır-PushLayer Sürümü
 // Tek başına scenes\black_hole.dll olarak derlenir; ana programı yeniden derlemeye gerek yoktur.
-// Canlı ayar dosyası: scenes\black_hole.ini (kaydettiğiniz an masaüstünde güncellenir).
+// Performans ilkesi: PushLayer/ID2D1Layer KULLANILMAZ. Durağan arka uzay ve yığılma diskinin
+// arka/ön yarısı bir kez kompakt dokulara (Bitmap) fırınlanır; her karede yalnızca 3 DrawBitmap
+// ve 3B açıyla sıralanmış (~sin(ang)) hareketli plazma izleri çizilir.
+// Canlı ayar dosyası: scenes\black_hole.ini
 
 #include "sdk/aether_plugin_helpers.h"
 
@@ -12,10 +15,9 @@ using namespace AetherSdk;
 namespace
 {
     constexpr float kDiskFlat = 0.21f;
-    constexpr int kArcLayers = 4;
 
     struct Twinkle { float x, y, ph, sp, r; int tint; };
-    struct OrbitPart { float ang, rad, spd, len, sz; int band; };
+    struct OrbitArc { float ang, rad, spd, span, width; int band; float alpha; };
 
     struct Settings
     {
@@ -33,31 +35,26 @@ namespace
     struct BlackHoleInst
     {
         Settings cfg;
-        Shape arcs[kArcLayers];
         Shape lensedStars[3];
-        BakedLayer baked;
+        BakedLayer bgBaked;
 
-        ID2D1RectangleGeometry* upperMask = nullptr;
-        ID2D1RectangleGeometry* lowerMask = nullptr;
-        ID2D1Layer* clipLayer = nullptr;
+        // Kompakt disk dokuları (PushLayer YOK — yalnızca 1 kez oluşturulur!)
+        // backPlate: geniş korona + üst/alt merceklenme + arka yığılma diski + Doppler gölgesi
+        ID2D1Bitmap* backPlate = nullptr;
+        float backHalfW = 0.f, backHalfH = 0.f;
 
-        ID2D1RadialGradientBrush* bgGrad = nullptr;
-        ID2D1RadialGradientBrush* neb[3] = {};
-        ID2D1RadialGradientBrush* corona = nullptr;
-        ID2D1RadialGradientBrush* lensUpper = nullptr;
-        ID2D1RadialGradientBrush* lensLower = nullptr;
-        ID2D1RadialGradientBrush* diskSheet = nullptr;
-        ID2D1RadialGradientBrush* dopplerHot = nullptr;
-        ID2D1RadialGradientBrush* dopplerCool = nullptr;
-        ID2D1LinearGradientBrush* diskGrad = nullptr;
-        ID2D1LinearGradientBrush* diskHotGrad = nullptr;
-        ID2D1LinearGradientBrush* flareGrad = nullptr;
+        // frontDisk: ön yığılma diski + Doppler sıcak parlaması + hafif anamorfik parıltı
+        ID2D1Bitmap* frontDisk = nullptr;
+        float frontHalfW = 0.f, frontTop = 0.f, frontBot = 0.f;
+
+        // Foton halkası için hazır doğrusal gradyan
+        ID2D1LinearGradientBrush* photonGrad = nullptr;
 
         std::vector<Twinkle> twinkles;
-        std::vector<OrbitPart> parts;
+        std::vector<OrbitArc> arcs;
 
         float baseCx = 0.f, baseCy = 0.f, baseR = 0.f;
-        double spinPhase = 0.0;
+        float builtW = 0.f, builtH = 0.f;
 
         void ReadSettings(const AetherHostApi* h, bool& geomDirty, bool& brushDirty)
         {
@@ -79,51 +76,36 @@ namespace
             cfg = next;
         }
 
-        void ReleaseBrushes()
+        void ReleaseDevice()
         {
-            SafeRelease(clipLayer);
-            SafeRelease(bgGrad);
-            for (auto& b : neb) SafeRelease(b);
-            SafeRelease(corona);
-            SafeRelease(lensUpper);
-            SafeRelease(lensLower);
-            SafeRelease(diskSheet);
-            SafeRelease(dopplerHot);
-            SafeRelease(dopplerCool);
-            SafeRelease(diskGrad);
-            SafeRelease(diskHotGrad);
-            SafeRelease(flareGrad);
-            baked.Release();
+            bgBaked.Release();
+            SafeRelease(backPlate);
+            SafeRelease(frontDisk);
+            SafeRelease(photonGrad);
         }
 
         void ReleaseShapes()
         {
-            for (auto& s : arcs) s.ReleaseAll();
             for (auto& s : lensedStars) s.ReleaseAll();
-            SafeRelease(upperMask);
-            SafeRelease(lowerMask);
         }
 
         void ReleaseAll()
         {
-            ReleaseBrushes();
+            ReleaseDevice();
             ReleaseShapes();
             twinkles.clear();
-            parts.clear();
+            arcs.clear();
+            builtW = builtH = 0.f;
         }
 
-        void BuildGeometry(const AetherHostApi* h)
+        void BuildGeometryAndArcs(const AetherHostApi* h)
         {
+            builtW = h->W;
+            builtH = h->H;
             baseCx = h->W * 0.455f;
             baseCy = h->H * 0.525f;
             baseR = fminf(h->W, h->H) * 0.145f * cfg.size;
             float R = baseR;
-
-            SafeRelease(upperMask);
-            SafeRelease(lowerMask);
-            float clipM = R * 6.0f;
-            h->factory->CreateRectangleGeometry(D2D1::RectF(-clipM, -clipM, clipM, 0.5f), &upperMask);
-            h->factory->CreateRectangleGeometry(D2D1::RectF(-clipM, -0.5f, clipM, clipM), &lowerMask);
 
             // 1. Merceklenmeye uğramış derin uzay yıldızları
             {
@@ -174,84 +156,68 @@ namespace
                 }
             }
 
-            // 2. Dönen plazma iplikçik yayları (4 hız katmanı)
+            // 2. Hareketli Kepler plazma izleri ve yayları (açıyla sin(ang) < 0 arka, >= 0 ön — SIFIR kırpma!)
             {
-                Rng rng(0x6A26A47Au);
-                const float rMin[kArcLayers] = { 1.08f, 1.48f, 2.08f, 2.85f };
-                const float rMax[kArcLayers] = { 1.62f, 2.28f, 3.10f, 4.15f };
-                const int arcCounts[kArcLayers] = { 26, 30, 30, 22 };
-                const float widths[kArcLayers] = { 5.2f, 4.4f, 3.4f, 2.4f };
-
-                for (int L = 0; L < kArcLayers; L++)
+                arcs.clear();
+                Rng rng(0xD15C901Du);
+                int n = static_cast<int>(Clampf(h->W * h->H / 8800.f, 130.f, 210.f));
+                arcs.reserve(static_cast<size_t>(n));
+                for (int i = 0; i < n; i++)
                 {
-                    ID2D1GeometrySink* sink = nullptr;
-                    ID2D1PathGeometry* path = NewPath(h, &sink);
-                    if (!path) continue;
-
-                    for (int k = 0; k < arcCounts[L]; k++)
-                    {
-                        float rr = R * (rMin[L] + rng.Next() * (rMax[L] - rMin[L]));
-                        float a0 = rng.Next() * 6.2831853f;
-                        float span = 0.65f + rng.Next() * 1.85f;
-                        int segs = 22;
-                        sink->BeginFigure(Point2F(cosf(a0) * rr, sinf(a0) * rr), D2D1_FIGURE_BEGIN_HOLLOW);
-                        for (int s = 1; s <= segs; s++)
-                        {
-                            float a = a0 + span * (static_cast<float>(s) / segs);
-                            float rm = rr * (1.f + 0.012f * sinf(a * 3.f + k));
-                            sink->AddLine(Point2F(cosf(a) * rm, sinf(a) * rm));
-                        }
-                        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-                    }
-                    sink->Close();
-                    sink->Release();
-
-                    arcs[L].ReleaseAll();
-                    arcs[L].geo = path;
-                    arcs[L].filled = false;
-                    arcs[L].stroke = widths[L];
+                    OrbitArc a;
+                    a.ang = rng.Next() * 6.2831853f;
+                    float u = powf(rng.Next(), 1.38f);
+                    a.rad = R * (1.08f + u * 3.25f);
+                    a.spd = (0.30f + 0.28f * rng.Next()) * powf(R * 1.6f / a.rad, 1.25f);
+                    bool longRibbon = (i % 3 == 0);
+                    a.span = longRibbon ? (0.18f + 0.26f * rng.Next()) : (0.055f + 0.085f * (1.f - u));
+                    a.width = longRibbon ? (1.0f + (1.f - u) * 1.35f) : (0.85f + (1.f - u) * 1.15f);
+                    a.band = (u < 0.28f) ? 0 : ((u < 0.66f) ? 1 : 2);
+                    a.alpha = longRibbon ? (0.36f + 0.28f * (1.f - u)) : (0.58f + 0.34f * (1.f - u));
+                    arcs.push_back(a);
                 }
             }
         }
 
-        void InitParticles(const AetherHostApi* h)
+        // Yardımcı: disk üzerinde pürüzsüz eşmerkezli ince plazma halkaları çizer (yalnızca fırınlama sırasında 1 kez)
+        void DrawBakedPlasmaRings(const AetherHostApi* sh, bool frontHalf) const
         {
-            parts.clear();
-            Rng rng(0xD15C901Du);
-            float R = fminf(h->W, h->H) * 0.145f * cfg.size;
-            int n = static_cast<int>(Clampf(h->W * h->H / 14500.f, 90.f, 155.f));
-            parts.reserve(static_cast<size_t>(n));
-
-            for (int i = 0; i < n; i++)
-            {
-                OrbitPart p;
-                p.ang = rng.Next() * 6.2831853f;
-                float u = powf(rng.Next(), 1.45f);
-                p.rad = R * (1.10f + u * 3.30f);
-                p.spd = (0.34f + 0.30f * rng.Next()) * powf(R * 1.6f / p.rad, 1.25f);
-                p.len = (0.045f + 0.075f * (1.f - u)) * (0.7f + 0.6f * rng.Next());
-                p.sz = 0.9f + (1.f - u) * 1.35f;
-                p.band = (u < 0.28f) ? 0 : ((u < 0.68f) ? 1 : 2);
-                parts.push_back(p);
-            }
-        }
-
-        void EnsureBrushes(const AetherHostApi* h)
-        {
-            if (bgGrad && diskSheet && lensUpper && clipLayer) return;
-            ReleaseBrushes();
-
             float R = baseR;
-            h->rt->CreateLayer(nullptr, &clipLayer);
-
             AetherColor3 cCore = Hex(cfg.colCore);
             AetherColor3 cMid = Hex(cfg.colMid);
             AetherColor3 cOuter = Hex(cfg.colOuter);
             AetherColor3 cEdge = Hex(cfg.colEdge);
-            AetherColor3 cDeep = Lerp(cEdge, { 0.05f, 0.02f, 0.09f }, 0.72f);
 
-            // Derin uzay arka planı
+            ID2D1LinearGradientBrush* ringGrad = LinBrush(sh, -R * 4.3f, 0, R * 4.3f, 0, {
+                { 0.00f, CF(cOuter, 0.14f) },
+                { 0.24f, CF(cCore, 0.90f) },
+                { 0.46f, CF(cMid, 0.78f) },
+                { 0.72f, CF(cOuter, 0.50f) },
+                { 0.92f, CF(cEdge, 0.22f) },
+                { 1.00f, CF(cEdge, 0.04f) },
+            });
+            if (!ringGrad) return;
+
+            Rng rng(frontHalf ? 0xF001u : 0xB002u);
+            for (int i = 0; i < 34; i++)
             {
+                float u = i / 33.f;
+                float rx = R * (1.10f + powf(u, 1.18f) * 3.15f);
+                float ry = rx * kDiskFlat;
+                float op = (frontHalf ? 0.34f : 0.22f) * powf(1.f - u * 0.85f, 1.1f) * (0.55f + 0.45f * rng.Next());
+                ringGrad->SetOpacity(op);
+                sh->rt->DrawEllipse(D2D1::Ellipse(Point2F(0, 0), rx, ry), ringGrad, 1.1f + (1.f - u) * 1.9f);
+            }
+            ringGrad->Release();
+        }
+
+        void BakeBackground(const AetherHostApi* h)
+        {
+            AetherColor3 cMid = Hex(cfg.colMid);
+            AetherColor3 cOuter = Hex(cfg.colOuter);
+            AetherColor3 cEdge = Hex(cfg.colEdge);
+
+            auto drawStatic = [&](const AetherHostApi* sh) {
                 ID2D1GradientStopCollection* s = nullptr;
                 D2D1_GRADIENT_STOP st[] = {
                     { 0.00f, CF(Lerp(cEdge, { 0.03f, 0.02f, 0.08f }, 0.84f), 1.f) },
@@ -259,155 +225,265 @@ namespace
                     { 0.72f, CF(Hex(0x03020a), 1.f) },
                     { 1.00f, CF(Hex(0x010104), 1.f) },
                 };
-                if (SUCCEEDED(h->rt->CreateGradientStopCollection(st, 4, &s)))
+                if (SUCCEEDED(sh->rt->CreateGradientStopCollection(st, 4, &s)))
                 {
-                    h->rt->CreateRadialGradientBrush(
-                        D2D1::RadialGradientBrushProperties(Point2F(baseCx, baseCy), Point2F(0, 0), h->W * 0.72f, h->H * 0.85f),
-                        s, &bgGrad);
+                    ID2D1RadialGradientBrush* bg = nullptr;
+                    if (SUCCEEDED(sh->rt->CreateRadialGradientBrush(
+                            D2D1::RadialGradientBrushProperties(Point2F(baseCx, baseCy), Point2F(0, 0), sh->W * 0.72f, sh->H * 0.85f),
+                            s, &bg)))
+                    {
+                        sh->rt->FillRectangle(D2D1::RectF(0, 0, sh->W, sh->H), bg);
+                        bg->Release();
+                    }
                     s->Release();
                 }
-            }
 
-            neb[0] = Radial(h, Lerp(cEdge, Hex(0x28185a), 0.65f), 0.13f);
-            neb[1] = Radial(h, Lerp(cOuter, Hex(0x541838), 0.65f), 0.10f);
-            neb[2] = Radial(h, Lerp(cMid, Hex(0x0d2b48), 0.75f), 0.09f);
+                ID2D1RadialGradientBrush* n0 = Radial(sh, Lerp(cEdge, Hex(0x28185a), 0.65f), 0.13f);
+                ID2D1RadialGradientBrush* n1 = Radial(sh, Lerp(cOuter, Hex(0x541838), 0.65f), 0.10f);
+                ID2D1RadialGradientBrush* n2 = Radial(sh, Lerp(cMid, Hex(0x0d2b48), 0.75f), 0.09f);
+                FillGlow(sh, n0, sh->W * 0.20f, sh->H * 0.28f, sh->W * 0.42f, sh->H * 0.46f);
+                FillGlow(sh, n1, sh->W * 0.72f, sh->H * 0.68f, sh->W * 0.44f, sh->H * 0.42f);
+                FillGlow(sh, n2, sh->W * 0.80f, sh->H * 0.22f, sh->W * 0.34f, sh->H * 0.36f);
+                SafeRelease(n0); SafeRelease(n1); SafeRelease(n2);
 
-            corona = RadialStops(h, {
-                { 0.00f, CF(cMid, 0.36f) },
-                { 0.28f, CF(cOuter, 0.19f) },
-                { 0.58f, CF(cEdge, 0.06f) },
-                { 1.00f, CF(cDeep, 0.00f) },
-            });
-
-            lensUpper = RadialStops(h, {
-                { 0.46f, CF(cCore, 0.00f) },
-                { 0.49f, CF(cCore, 0.96f) },
-                { 0.54f, CF(cMid, 0.74f) },
-                { 0.64f, CF(cOuter, 0.42f) },
-                { 0.77f, CF(cEdge, 0.16f) },
-                { 0.90f, CF(cDeep, 0.04f) },
-                { 1.00f, CF(cDeep, 0.00f) },
-            });
-
-            lensLower = RadialStops(h, {
-                { 0.62f, CF(cCore, 0.00f) },
-                { 0.65f, CF(Lerp(cCore, cMid, 0.35f), 0.80f) },
-                { 0.72f, CF(cOuter, 0.46f) },
-                { 0.84f, CF(cEdge, 0.16f) },
-                { 1.00f, CF(cDeep, 0.00f) },
-            });
-
-            diskSheet = RadialStops(h, {
-                { 0.21f, CF(Lighten(cCore, 0.35f), 0.00f) },
-                { 0.24f, CF(Lighten(cCore, 0.25f), 0.96f) },
-                { 0.32f, CF(cMid, 0.86f) },
-                { 0.45f, CF(cOuter, 0.64f) },
-                { 0.62f, CF(Lerp(cOuter, cEdge, 0.55f), 0.36f) },
-                { 0.80f, CF(cEdge, 0.14f) },
-                { 0.93f, CF(cDeep, 0.04f) },
-                { 1.00f, CF(cDeep, 0.00f) },
-            });
-
-            dopplerHot = RadialStops(h, {
-                { 0.00f, CF(Lighten(cCore, 0.35f), 0.65f) },
-                { 0.32f, CF(cMid, 0.28f) },
-                { 0.68f, CF(cOuter, 0.07f) },
-                { 1.00f, CF(cOuter, 0.00f) },
-            });
-
-            dopplerCool = Radial(h, Hex(0x0c030a), 0.36f);
-
-            float span = R * 4.3f;
-            diskGrad = LinBrush(h, -span, 0, span, 0, {
-                { 0.00f, CF(cOuter, 0.15f) },
-                { 0.22f, CF(cCore, 0.95f) },
-                { 0.45f, CF(cMid, 0.85f) },
-                { 0.70f, CF(cOuter, 0.62f) },
-                { 0.90f, CF(cEdge, 0.32f) },
-                { 1.00f, CF(cDeep, 0.06f) },
-            });
-
-            diskHotGrad = LinBrush(h, -R * 2.4f, 0, R * 2.4f, 0, {
-                { 0.00f, CF(cMid, 0.35f) },
-                { 0.28f, CF(Lighten(cCore, 0.45f), 1.00f) },
-                { 0.55f, CF(cMid, 0.86f) },
-                { 0.82f, CF(cOuter, 0.56f) },
-                { 1.00f, CF(cEdge, 0.16f) },
-            });
-
-            flareGrad = LinBrush(h, -R * 4.8f, 0, R * 4.8f, 0, {
-                { 0.00f, CF(cOuter, 0.00f) },
-                { 0.24f, CF(cMid, 0.22f) },
-                { 0.38f, CF(Lighten(cCore, 0.3f), 0.38f) },
-                { 0.62f, CF(cOuter, 0.14f) },
-                { 1.00f, CF(cEdge, 0.00f) },
-            });
+                static const D2D1_COLOR_F starCols[3] = {
+                    D2D1::ColorF(0.78f, 0.89f, 1.00f, 0.68f),
+                    D2D1::ColorF(0.98f, 0.97f, 0.95f, 0.62f),
+                    D2D1::ColorF(1.00f, 0.86f, 0.68f, 0.60f),
+                };
+                auto I = D2D1::Matrix3x2F::Identity();
+                for (int t = 0; t < 3; t++)
+                {
+                    sh->solid->SetColor(starCols[t]);
+                    DrawShape(sh, lensedStars[t], sh->solid, I);
+                }
+            };
+            bgBaked.Bake(h, drawStatic);
         }
 
-        void DrawDiskPass(const AetherHostApi* h, const D2D1::Matrix3x2F& diskXform,
-                          ID2D1Geometry* maskGeo, bool frontHalf, float bassF)
+        // Kompakt disk dokularını bir kez fırınla (çalışma zamanında SIFIR PushLayer!)
+        void BakeDiskBitmaps(const AetherHostApi* h)
         {
-            if (!clipLayer || !maskGeo) return;
             float R = baseR;
-            float diskR = R * 4.45f;
-
-            h->rt->SetTransform(diskXform);
-            D2D1_LAYER_PARAMETERS lp = D2D1::LayerParameters(
-                D2D1::InfiniteRect(), maskGeo, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                D2D1::Matrix3x2F::Identity(), 1.f, nullptr, D2D1_LAYER_OPTIONS_NONE);
-            h->rt->PushLayer(lp, clipLayer);
-
-            if (diskSheet)
-            {
-                diskSheet->SetOpacity(fminf(1.f, (frontHalf ? 0.92f : 0.78f) + bassF * 0.16f));
-                FillGlow(h, diskSheet, 0.f, 0.f, diskR, diskR * kDiskFlat);
-                diskSheet->SetOpacity(1.f);
-            }
-
-            const float layerSpd[kArcLayers] = { 0.44f, 0.28f, 0.17f, 0.09f };
-            const float layerOp[kArcLayers]  = {
-                frontHalf ? 0.56f : 0.36f,
-                frontHalf ? 0.42f : 0.28f,
-                frontHalf ? 0.30f : 0.20f,
-                frontHalf ? 0.20f : 0.14f
-            };
-
-            for (int L = kArcLayers - 1; L >= 0; L--)
-            {
-                float angDeg = static_cast<float>(fmod(spinPhase * layerSpd[L] * 57.29578, 360.0));
-                auto m = D2D1::Matrix3x2F::Rotation(angDeg) * D2D1::Matrix3x2F::Scale(1.f, kDiskFlat) * diskXform;
-                ID2D1LinearGradientBrush* br = (L == 0) ? diskHotGrad : diskGrad;
-                br->SetTransform(D2D1::Matrix3x2F::Rotation(-angDeg));
-                br->SetOpacity(fminf(1.f, layerOp[L] * (1.f + bassF * 0.30f)));
-                DrawShape(h, arcs[L], br, m);
-                br->SetTransform(D2D1::Matrix3x2F::Identity());
-            }
-
-            h->rt->SetTransform(diskXform);
             AetherColor3 cCore = Hex(cfg.colCore);
             AetherColor3 cMid = Hex(cfg.colMid);
             AetherColor3 cOuter = Hex(cfg.colOuter);
-            for (const auto& p : parts)
+            AetherColor3 cEdge = Hex(cfg.colEdge);
+            AetherColor3 cDeep = Lerp(cEdge, { 0.05f, 0.02f, 0.09f }, 0.72f);
+
+            // DIP başına en çok 1 piksel: yumuşak plazmada 4x daha az VRAM, görsel olarak ayırt edilmez
+            float k = fminf(1.f, h->scale * h->renderK);
+
+            // 1. Arka plaka (korona + üst/alt merceklenme + arka yığılma diski)
+            if (!backPlate)
             {
-                bool isFront = sinf(p.ang) >= 0.f;
-                if (isFront != frontHalf) continue;
-                float x0 = cosf(p.ang) * p.rad;
-                float y0 = sinf(p.ang) * p.rad * kDiskFlat;
-                float a1 = p.ang - p.len;
-                float x1 = cosf(a1) * p.rad;
-                float y1 = sinf(a1) * p.rad * kDiskFlat;
-                float dop = Clampf(0.62f - x0 / (R * 4.2f), 0.24f, 1.0f);
-                float alphaBase = frontHalf ? 0.78f : 0.48f;
-                h->solid->SetColor(p.band == 0 ? CF(cCore, alphaBase * dop)
-                                               : (p.band == 1 ? CF(cMid, (alphaBase * 0.85f) * dop)
-                                                              : CF(cOuter, (alphaBase * 0.62f) * dop)));
-                h->rt->DrawLine(Point2F(x0, y0), Point2F(x1, y1), h->solid, p.sz, h->roundCap);
+                backHalfW = R * 5.05f;
+                backHalfH = R * 2.65f;
+                float bw = backHalfW * 2.f, bh = backHalfH * 2.f;
+                ID2D1BitmapRenderTarget* rt = nullptr;
+                if (SUCCEEDED(h->rt->CreateCompatibleRenderTarget(
+                        D2D1::SizeF(bw, bh),
+                        D2D1::SizeU(static_cast<UINT32>(bw * k + 0.5f), static_cast<UINT32>(bh * k + 0.5f)),
+                        &rt)))
+                {
+                    AetherHostApi tmp = *h;
+                    tmp.rt = rt;
+                    tmp.dc1 = nullptr;
+                    const AetherHostApi* sh = &tmp;
+
+                    rt->BeginDraw();
+                    rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+                    rt->SetTransform(D2D1::Matrix3x2F::Translation(backHalfW, backHalfH));
+
+                    // Geniş dış korona
+                    auto* corona = RadialStops(sh, {
+                        { 0.00f, CF(cMid, 0.36f) },
+                        { 0.28f, CF(cOuter, 0.19f) },
+                        { 0.58f, CF(cEdge, 0.06f) },
+                        { 1.00f, CF(cDeep, 0.00f) },
+                    });
+                    FillGlow(sh, corona, -R * 0.18f, 0.f, R * 4.85f, R * 2.55f);
+                    SafeRelease(corona);
+
+                    auto* dopCool = Radial(sh, Hex(0x0c030a), 0.36f);
+
+                    // Üst merceklenme kuşağı (tek seferlik eksene hizalı kırpma!)
+                    rt->PushAxisAlignedClip(D2D1::RectF(-backHalfW, -backHalfH, backHalfW, 0.5f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    auto* lensUp = RadialStops(sh, {
+                        { 0.46f, CF(cCore, 0.00f) },
+                        { 0.49f, CF(cCore, 0.96f) },
+                        { 0.54f, CF(cMid, 0.74f) },
+                        { 0.64f, CF(cOuter, 0.42f) },
+                        { 0.77f, CF(cEdge, 0.16f) },
+                        { 0.90f, CF(cDeep, 0.04f) },
+                        { 1.00f, CF(cDeep, 0.00f) },
+                    });
+                    FillGlow(sh, lensUp, -R * 0.04f, -R * 0.02f, R * 2.08f, R * 2.02f);
+                    SafeRelease(lensUp);
+                    FillGlow(sh, dopCool, R * 1.25f, -R * 0.85f, R * 1.45f, R * 1.45f);
+
+                    // Arka yığılma diski (sürekli plazma + halkalar)
+                    auto* diskSheet = RadialStops(sh, {
+                        { 0.21f, CF(Lighten(cCore, 0.35f), 0.00f) },
+                        { 0.24f, CF(Lighten(cCore, 0.25f), 0.96f) },
+                        { 0.32f, CF(cMid, 0.86f) },
+                        { 0.45f, CF(cOuter, 0.64f) },
+                        { 0.62f, CF(Lerp(cOuter, cEdge, 0.55f), 0.36f) },
+                        { 0.80f, CF(cEdge, 0.14f) },
+                        { 0.93f, CF(cDeep, 0.04f) },
+                        { 1.00f, CF(cDeep, 0.00f) },
+                    });
+                    if (diskSheet) { diskSheet->SetOpacity(0.80f); FillGlow(sh, diskSheet, 0.f, 0.f, R * 4.45f, R * 4.45f * kDiskFlat); }
+                    DrawBakedPlasmaRings(sh, false);
+                    FillGlow(sh, dopCool, R * 2.25f, 0.f, R * 2.3f, R * 0.85f);
+                    rt->PopAxisAlignedClip();
+
+                    // Alt merceklenme kuşağı
+                    rt->PushAxisAlignedClip(D2D1::RectF(-backHalfW, -0.5f, backHalfW, backHalfH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    auto* lensDn = RadialStops(sh, {
+                        { 0.62f, CF(cCore, 0.00f) },
+                        { 0.65f, CF(Lerp(cCore, cMid, 0.35f), 0.80f) },
+                        { 0.72f, CF(cOuter, 0.46f) },
+                        { 0.84f, CF(cEdge, 0.16f) },
+                        { 1.00f, CF(cDeep, 0.00f) },
+                    });
+                    FillGlow(sh, lensDn, -R * 0.03f, R * 0.02f, R * 1.56f, R * 1.50f);
+                    SafeRelease(lensDn);
+                    rt->PopAxisAlignedClip();
+
+                    SafeRelease(diskSheet);
+                    SafeRelease(dopCool);
+
+                    HRESULT hr = rt->EndDraw();
+                    if (SUCCEEDED(hr)) rt->GetBitmap(&backPlate);
+                    rt->Release();
+                }
             }
 
-            if (dopplerCool)
-                FillGlow(h, dopplerCool, R * 2.25f, 0.f, R * 2.3f, R * 0.85f);
+            // 2. Ön yığılma diski (yalnızca y >= -0.5, yüksek verimli şerit)
+            if (!frontDisk)
+            {
+                frontHalfW = R * 4.85f;
+                frontTop = -R * 0.62f;
+                frontBot = R * 1.15f;
+                float fw = frontHalfW * 2.f, fh = frontBot - frontTop;
+                ID2D1BitmapRenderTarget* rt = nullptr;
+                if (SUCCEEDED(h->rt->CreateCompatibleRenderTarget(
+                        D2D1::SizeF(fw, fh),
+                        D2D1::SizeU(static_cast<UINT32>(fw * k + 0.5f), static_cast<UINT32>(fh * k + 0.5f)),
+                        &rt)))
+                {
+                    AetherHostApi tmp = *h;
+                    tmp.rt = rt;
+                    tmp.dc1 = nullptr;
+                    const AetherHostApi* sh = &tmp;
 
-            h->rt->PopLayer();
+                    rt->BeginDraw();
+                    rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+                    rt->SetTransform(D2D1::Matrix3x2F::Translation(frontHalfW, -frontTop));
+
+                    rt->PushAxisAlignedClip(D2D1::RectF(-frontHalfW, -0.5f, frontHalfW, frontBot), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    auto* diskSheet = RadialStops(sh, {
+                        { 0.21f, CF(Lighten(cCore, 0.35f), 0.00f) },
+                        { 0.24f, CF(Lighten(cCore, 0.25f), 0.96f) },
+                        { 0.32f, CF(cMid, 0.86f) },
+                        { 0.45f, CF(cOuter, 0.64f) },
+                        { 0.62f, CF(Lerp(cOuter, cEdge, 0.55f), 0.36f) },
+                        { 0.80f, CF(cEdge, 0.14f) },
+                        { 0.93f, CF(cDeep, 0.04f) },
+                        { 1.00f, CF(cDeep, 0.00f) },
+                    });
+                    if (diskSheet) { diskSheet->SetOpacity(0.94f); FillGlow(sh, diskSheet, 0.f, 0.f, R * 4.45f, R * 4.45f * kDiskFlat); }
+                    SafeRelease(diskSheet);
+
+                    DrawBakedPlasmaRings(sh, true);
+
+                    auto* dopCool = Radial(sh, Hex(0x0c030a), 0.34f);
+                    FillGlow(sh, dopCool, R * 2.25f, 0.f, R * 2.3f, R * 0.85f);
+                    SafeRelease(dopCool);
+                    rt->PopAxisAlignedClip();
+
+                    // Sol taraftaki göreli Doppler sıcak parlaması + ince anamorfik mercek parıltısı
+                    auto* dopHot = RadialStops(sh, {
+                        { 0.00f, CF(Lighten(cCore, 0.35f), 0.62f) },
+                        { 0.32f, CF(cMid, 0.26f) },
+                        { 0.68f, CF(cOuter, 0.06f) },
+                        { 1.00f, CF(cOuter, 0.00f) },
+                    });
+                    FillGlow(sh, dopHot, -R * 1.48f, R * 0.08f, R * 1.95f, R * 0.58f);
+                    SafeRelease(dopHot);
+
+                    auto* flare = LinBrush(sh, -R * 4.5f, 0, R * 4.5f, 0, {
+                        { 0.00f, CF(cOuter, 0.00f) },
+                        { 0.24f, CF(cMid, 0.22f) },
+                        { 0.38f, CF(Lighten(cCore, 0.3f), 0.38f) },
+                        { 0.62f, CF(cOuter, 0.14f) },
+                        { 1.00f, CF(cEdge, 0.00f) },
+                    });
+                    if (flare)
+                    {
+                        flare->SetOpacity(0.40f);
+                        float fy = R * 0.22f, fhh = fmaxf(1.4f, R * 0.024f);
+                        rt->FillRectangle(D2D1::RectF(-R * 4.5f, fy - fhh, R * 4.5f, fy + fhh), flare);
+                        flare->Release();
+                    }
+
+                    HRESULT hr = rt->EndDraw();
+                    if (SUCCEEDED(hr)) rt->GetBitmap(&frontDisk);
+                    rt->Release();
+                }
+            }
+
+            if (!photonGrad)
+            {
+                photonGrad = LinBrush(h, -R * 2.4f, 0, R * 2.4f, 0, {
+                    { 0.00f, CF(cMid, 0.35f) },
+                    { 0.28f, CF(Lighten(cCore, 0.45f), 1.00f) },
+                    { 0.55f, CF(cMid, 0.86f) },
+                    { 0.82f, CF(cOuter, 0.56f) },
+                    { 1.00f, CF(cEdge, 0.16f) },
+                });
+            }
+        }
+
+        // Açıyla sıralanmış Kepler plazma yayları (sin(ang) < 0: arka yarı, >= 0: ön yarı — sıfır kırpma!)
+        void DrawOrbitArcs(const AetherHostApi* h, bool frontHalf, float bassF) const
+        {
+            float R = baseR;
+            AetherColor3 cCore = Hex(cfg.colCore);
+            AetherColor3 cMid = Hex(cfg.colMid);
+            AetherColor3 cOuter = Hex(cfg.colOuter);
+            float alphaBoost = 1.f + bassF * 0.28f;
+
+            for (const auto& a : arcs)
+            {
+                float sMid = sinf(a.ang);
+                bool isFront = (sMid >= 0.f);
+                if (isFront != frontHalf) continue;
+
+                // Ufuk çizgisine çok yakın yayları yumuşakça sönümle ki çekirdek kenarında keskin sıçrama olmasın
+                float x0 = cosf(a.ang) * a.rad;
+                float y0 = sMid * a.rad * kDiskFlat;
+                float dop = Clampf(0.66f - x0 / (R * 4.2f), 0.22f, 1.0f);
+                float alpha = fminf(1.f, a.alpha * (frontHalf ? 1.0f : 0.62f) * dop * alphaBoost);
+
+                h->solid->SetColor(a.band == 0 ? CF(cCore, alpha)
+                                               : (a.band == 1 ? CF(cMid, alpha * 0.90f)
+                                                              : CF(cOuter, alpha * 0.72f)));
+
+                // 3 segmentli eğik plazma yayı (gerçek kavisli yörünge hissi, ultra hafif!)
+                int segs = (a.span > 0.15f) ? 3 : 1;
+                float px = x0, py = y0;
+                for (int s = 1; s <= segs; s++)
+                {
+                    float ang = a.ang - a.span * (static_cast<float>(s) / segs);
+                    float nx = cosf(ang) * a.rad;
+                    float ny = sinf(ang) * a.rad * kDiskFlat;
+                    h->rt->DrawLine(Point2F(px, py), Point2F(nx, ny), h->solid, a.width, h->roundCap);
+                    px = nx;
+                    py = ny;
+                }
+            }
         }
     };
 
@@ -432,29 +508,24 @@ namespace
         auto* self = static_cast<BlackHoleInst*>(inst);
         bool g = false, b = false;
         self->ReadSettings(h, g, b);
-        if (g) { self->ReleaseShapes(); self->parts.clear(); }
-        if (b) self->ReleaseBrushes();
-        self->spinPhase = 0.0;
+        if (g) { self->ReleaseShapes(); self->arcs.clear(); }
+        if (b) self->ReleaseDevice();
     }
 
     void PlgOnExit(void* inst)
     {
-        auto* self = static_cast<BlackHoleInst*>(inst);
-        self->ReleaseAll();
-        self->spinPhase = 0.0;
+        static_cast<BlackHoleInst*>(inst)->ReleaseAll();
     }
 
     void PlgOnResize(void* inst, const AetherHostApi*)
     {
-        auto* self = static_cast<BlackHoleInst*>(inst);
-        self->ReleaseAll();
+        static_cast<BlackHoleInst*>(inst)->ReleaseAll();
     }
 
     void PlgOnDeviceLost(void* inst)
     {
         auto* self = static_cast<BlackHoleInst*>(inst);
-        self->ReleaseBrushes();
-        for (auto& s : self->arcs) s.ReleaseRealization();
+        self->ReleaseDevice();
         for (auto& s : self->lensedStars) s.ReleaseRealization();
     }
 
@@ -463,23 +534,23 @@ namespace
         auto* self = static_cast<BlackHoleInst*>(inst);
         bool g = false, b = false;
         self->ReadSettings(h, g, b);
-        if (g) { self->ReleaseShapes(); self->parts.clear(); }
-        if (b) self->ReleaseBrushes();
+        if (g) { self->ReleaseShapes(); self->arcs.clear(); }
+        if (b) self->ReleaseDevice();
     }
 
     void PlgUpdate(void* inst, const AetherHostApi* h, const AetherFrameState* fs)
     {
         auto* self = static_cast<BlackHoleInst*>(inst);
-        if (self->parts.empty()) self->InitParticles(h);
+        if (self->arcs.empty() || fabsf(self->builtW - h->W) > 1.f || fabsf(self->builtH - h->H) > 1.f)
+            self->BuildGeometryAndArcs(h);
 
         float bassF = static_cast<float>(fs->bass) * self->cfg.bassReact;
         float speedMul = self->cfg.speed * (1.f + bassF * 0.95f + fs->mAct * 0.35f);
-        self->spinPhase += fs->dt * speedMul;
 
-        for (auto& p : self->parts)
+        for (auto& a : self->arcs)
         {
-            p.ang += p.spd * fs->dt * speedMul;
-            if (p.ang > 6.2831853f) p.ang -= 6.2831853f;
+            a.ang += a.spd * fs->dt * speedMul;
+            if (a.ang > 6.2831853f) a.ang -= 6.2831853f;
         }
     }
 
@@ -497,36 +568,17 @@ namespace
     void PlgDraw(void* inst, const AetherHostApi* h, const AetherFrameState* fs)
     {
         auto* self = static_cast<BlackHoleInst*>(inst);
-        if (!self->arcs[0].geo) self->BuildGeometry(h);
-        if (self->parts.empty()) self->InitParticles(h);
-        self->EnsureBrushes(h);
-        if (!self->bgGrad || !self->diskGrad || !self->diskHotGrad ||
-            !self->diskSheet || !self->lensUpper || !self->clipLayer)
-            return;
+        if (self->arcs.empty() || fabsf(self->builtW - h->W) > 1.f || fabsf(self->builtH - h->H) > 1.f)
+            self->BuildGeometryAndArcs(h);
 
-        int skip = h->GetSkipMask ? h->GetSkipMask() : 0;
+        self->BakeBackground(h);
+        self->BakeDiskBitmaps(h);
 
-        auto drawStatic = [&](const AetherHostApi* sh) {
-            sh->rt->FillRectangle(D2D1::RectF(0, 0, sh->W, sh->H), self->bgGrad);
-            FillGlow(sh, self->neb[0], sh->W * 0.20f, sh->H * 0.28f, sh->W * 0.42f, sh->H * 0.46f);
-            FillGlow(sh, self->neb[1], sh->W * 0.72f, sh->H * 0.68f, sh->W * 0.44f, sh->H * 0.42f);
-            FillGlow(sh, self->neb[2], sh->W * 0.80f, sh->H * 0.22f, sh->W * 0.34f, sh->H * 0.36f);
+        // 1. Durağan derin uzay + bulutsu + merceklenmiş yıldızlar (1 DrawBitmap)
+        if (!self->bgBaked.Draw(h))
+            h->rt->Clear(D2D1::ColorF(0.01f, 0.01f, 0.03f, 1.f));
 
-            static const D2D1_COLOR_F starCols[3] = {
-                D2D1::ColorF(0.78f, 0.89f, 1.00f, 0.68f),
-                D2D1::ColorF(0.98f, 0.97f, 0.95f, 0.62f),
-                D2D1::ColorF(1.00f, 0.86f, 0.68f, 0.60f),
-            };
-            auto I = D2D1::Matrix3x2F::Identity();
-            for (int t = 0; t < 3; t++)
-            {
-                sh->solid->SetColor(starCols[t]);
-                DrawShape(sh, self->lensedStars[t], sh->solid, I);
-            }
-        };
-        self->baked.Bake(h, drawStatic);
-        if (!self->baked.Draw(h)) drawStatic(h);
-
+        // 2. Kırpışan parlak yıldızlar
         static const AetherColor3 twCols[3] = { Hex(0xcce6ff), Hex(0xffffff), Hex(0xffe2b8) };
         for (const auto& s : self->twinkles)
         {
@@ -542,6 +594,7 @@ namespace
             }
         }
 
+        // Fare paralaksı ve müzik bası
         float px = fs->mAct * (fs->mx - h->W * 0.5f) / h->W;
         float py = fs->mAct * (fs->my - h->H * 0.5f) / h->H;
         float cx = self->baseCx - px * 28.f;
@@ -549,74 +602,52 @@ namespace
         float R = self->baseR;
         float tiltDeg = self->cfg.tilt + px * 6.5f;
         float bassF = static_cast<float>(fs->bass) * self->cfg.bassReact;
-        float pulse = 1.f + bassF * 0.22f;
+        float pulse = 1.f + bassF * 0.08f;
 
         auto diskXform = D2D1::Matrix3x2F::Rotation(tiltDeg) * D2D1::Matrix3x2F::Translation(cx, cy);
         h->rt->SetTransform(diskXform);
 
-        if (self->corona)
+        // 3. Arka plaka: korona + üst/alt merceklenme + arka yığılma diski (1 DrawBitmap, SIFIR PushLayer!)
+        if (self->backPlate)
         {
-            self->corona->SetOpacity(fminf(1.f, 0.90f + bassF * 0.25f));
-            FillGlow(h, self->corona, -R * 0.18f, 0.f, R * 4.9f * pulse, R * 2.6f * pulse);
-            self->corona->SetOpacity(1.f);
+            float bw = self->backHalfW * pulse;
+            float bh = self->backHalfH * pulse;
+            h->rt->DrawBitmap(self->backPlate,
+                              D2D1::RectF(-bw, -bh, bw, bh),
+                              fminf(1.f, 0.94f + bassF * 0.14f),
+                              D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         }
 
-        if (!(skip & 1))
-        {
-            D2D1_LAYER_PARAMETERS lpUp = D2D1::LayerParameters(
-                D2D1::InfiniteRect(), self->upperMask, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                D2D1::Matrix3x2F::Identity(), 1.f, nullptr, D2D1_LAYER_OPTIONS_NONE);
-            h->rt->PushLayer(lpUp, self->clipLayer);
-            self->lensUpper->SetOpacity(fminf(1.f, 0.92f + bassF * 0.18f));
-            FillGlow(h, self->lensUpper, -R * 0.04f, -R * 0.02f, R * 2.08f, R * 2.02f);
-            self->lensUpper->SetOpacity(1.f);
-            if (self->dopplerCool)
-                FillGlow(h, self->dopplerCool, R * 1.25f, -R * 0.85f, R * 1.45f, R * 1.45f);
-            h->rt->PopLayer();
+        // 4. Dönen plazma yayları (arka yarı: sin(ang) < 0)
+        self->DrawOrbitArcs(h, false, bassF);
 
-            D2D1_LAYER_PARAMETERS lpDn = D2D1::LayerParameters(
-                D2D1::InfiniteRect(), self->lowerMask, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                D2D1::Matrix3x2F::Identity(), 1.f, nullptr, D2D1_LAYER_OPTIONS_NONE);
-            h->rt->PushLayer(lpDn, self->clipLayer);
-            self->lensLower->SetOpacity(fminf(1.f, 0.82f + bassF * 0.18f));
-            FillGlow(h, self->lensLower, -R * 0.03f, R * 0.02f, R * 1.56f, R * 1.50f);
-            self->lensLower->SetOpacity(1.f);
-            h->rt->PopLayer();
-        }
-
-        if (!(skip & 2))
-            self->DrawDiskPass(h, diskXform, self->upperMask, false, bassF);
-
-        h->rt->SetTransform(diskXform);
+        // 5. Olay Ufku Gölgesi (saf siyah çekirdek) + keskin ince Foton Halkası
         h->solid->SetColor(D2D1::ColorF(0.f, 0.f, 0.f, 1.f));
         h->rt->FillEllipse(D2D1::Ellipse(Point2F(0, 0), R, R), h->solid);
-
-        self->diskHotGrad->SetOpacity(fminf(1.f, 0.96f + bassF * 0.25f));
-        h->rt->DrawEllipse(D2D1::Ellipse(Point2F(0, 0), R * 1.008f, R * 1.008f), self->diskHotGrad, fmaxf(1.4f, 2.0f * (R / 140.f)));
+        if (self->photonGrad)
+        {
+            self->photonGrad->SetOpacity(fminf(1.f, 0.96f + bassF * 0.25f));
+            h->rt->DrawEllipse(D2D1::Ellipse(Point2F(0, 0), R * 1.008f, R * 1.008f),
+                               self->photonGrad, fmaxf(1.4f, 2.0f * (R / 140.f)));
+        }
         h->solid->SetColor(CF(Hex(self->cfg.colCore), fminf(1.f, 0.52f + bassF * 0.28f)));
         h->rt->DrawEllipse(D2D1::Ellipse(Point2F(0, 0), R * 1.002f, R * 1.002f), h->solid, 1.0f);
 
-        if (!(skip & 4))
-            self->DrawDiskPass(h, diskXform, self->lowerMask, true, bassF);
-
-        h->rt->SetTransform(diskXform);
-        if (self->dopplerHot)
+        // 6. Ön yığılma diski + Doppler parlaması + mercek parıltısı (1 DrawBitmap, SIFIR PushLayer!)
+        if (self->frontDisk)
         {
-            self->dopplerHot->SetOpacity(fminf(1.f, 0.78f + bassF * 0.28f));
-            FillGlow(h, self->dopplerHot, -R * 1.48f, R * 0.08f, R * 1.95f * pulse, R * 0.58f * pulse);
-            self->dopplerHot->SetOpacity(1.f);
-        }
-        if (self->flareGrad)
-        {
-            self->flareGrad->SetOpacity(fminf(1.f, 0.36f + bassF * 0.32f));
-            float fy = R * 0.22f;
-            float fh = fmaxf(1.4f, R * 0.024f * pulse);
-            h->rt->FillRectangle(D2D1::RectF(-R * 4.5f, fy - fh, R * 4.5f, fy + fh), self->flareGrad);
-            self->flareGrad->SetOpacity(1.f);
+            float fw = self->frontHalfW * pulse;
+            float ft = self->frontTop * pulse;
+            float fb = self->frontBot * pulse;
+            h->rt->DrawBitmap(self->frontDisk,
+                              D2D1::RectF(-fw, ft, fw, fb),
+                              fminf(1.f, 0.96f + bassF * 0.14f),
+                              D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         }
 
-        self->diskGrad->SetOpacity(1.f);
-        self->diskHotGrad->SetOpacity(1.f);
+        // 7. Dönen plazma yayları (ön yarı: sin(ang) >= 0)
+        self->DrawOrbitArcs(h, true, bassF);
+
         h->rt->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 
