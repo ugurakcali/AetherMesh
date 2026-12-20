@@ -1,4 +1,5 @@
 CXX      := clang++
+WINDRES  := llvm-windres
 TARGET   := AetherMesh.exe
 BUILD    := build/make
 
@@ -23,8 +24,8 @@ SRCS := \
 	src/app/app.cpp \
 	src/app/main.cpp
 
-OBJS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SRCS))
-DEPS := $(OBJS:.o=.d)
+OBJS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SRCS)) $(BUILD)/app_res.o
+DEPS := $(patsubst src/%.cpp,$(BUILD)/%.d,$(SRCS))
 
 CXXFLAGS := -std=c++17 -O2 -DNDEBUG -Wall -Wextra -Wno-unused-parameter -finput-charset=UTF-8 -ffunction-sections -fdata-sections -Isrc -MMD -MP
 LDFLAGS  := -mwindows -municode -static -Wl,--gc-sections -s
@@ -40,6 +41,10 @@ plugins:
 
 $(TARGET): $(OBJS)
 	$(CXX) $^ $(LDFLAGS) $(LDLIBS) -o $@
+
+$(BUILD)/app_res.o: src/app/app.rc src/app/app.manifest
+	@mkdir -p $(dir $@)
+	$(WINDRES) src/app/app.rc -O coff -o $@
 
 $(BUILD)/%.o: src/%.cpp
 	@mkdir -p $(dir $@)

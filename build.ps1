@@ -77,6 +77,12 @@ foreach ($src in $Sources) {
     }
 }
 
+Write-Host "[RC] src/app/app.rc"
+$ResObj = Join-Path $ObjDir "app_res.o"
+& llvm-windres (Join-Path $Root "src/app/app.rc") -O coff -o $ResObj
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$Objects += $ResObj
+
 Write-Host "[LINK] AetherMesh.exe ($Config)"
 & clang++ @Objects @LinkFlags @Libs -o $OutExe
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
