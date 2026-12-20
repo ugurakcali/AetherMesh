@@ -13,7 +13,9 @@ Windows 10/11 için saf C++17, Win32, Direct2D, DirectWrite ve WASAPI loopback i
 - **Tak-Çıkar Sahne Eklenti Sistemi (`scenes/*.dll`) + Canlı Ayarlar (`scenes/*.ini`)**:
   - Ana programı (`AetherMesh.exe`) yeniden derlemeden veya kapatmadan `scenes/` klasörüne yeni `.dll` sahneler ekleyebilir, güncelleyebilir veya silebilirsiniz (gölge kopya ile **Hot-Reload**).
   - Her eklentinin yanındaki `.ini` dosyasındaki renk, hız, boyut ve açı ayarları kaydedildiği anda **derlemesiz 0.5 sn içinde** masaüstüne yansır.
-  - İlk örnek eklenti: **Kara Delik (`plugins/black_hole/` → `scenes/black_hole.dll` + `scenes/black_hole.ini`)** — Gargantua esintili kütleçekimsel merceklenme, Doppler parlaklığı ve canlı renk temaları.
+  - İlk örnek eklentiler:
+    - **Kara Delik (`plugins/black_hole/` → `scenes/black_hole.dll` + `scenes/black_hole.ini`)** — Gargantua esintili kütleçekimsel merceklenme, Doppler parlaklığı ve canlı renk temaları.
+    - **Kuantum Matrix (`plugins/quantum_matrix/` → `scenes/quantum_matrix.dll` + `scenes/quantum_matrix.ini`)** — GPU glif atlaslı, 3 derinlik katmanlı siber veri yağmuru, kuantum glitch ve canlı renk paletleri.
 - **Ses Tepkili (WASAPI Loopback + FFT)** — 28 bantlı gerçek zamanlı ses spektrumu ve bas tepkili görsel efektler.
 - **Akıllı Güç ve Kaynak Yönetimi** — Tam ekran/büyütülmüş pencere algılandığında otomatik duraklatma, bellek kırpma ve adaptif 30/60 FPS.
 - **Windows 11 24H2+ & Klasik Masaüstü Desteği** — `Progman`/`WorkerW` katman yönetimi ve otomatik şeffaf görev çubuğu.
@@ -54,10 +56,13 @@ Windows 10/11 için saf C++17, Win32, Direct2D, DirectWrite ve WASAPI loopback i
 │       ├── app.{h,cpp}             # Pencere döngüsü, zamanlayıcılar, --exit ve --snap CLI
 │       └── main.cpp                # wWinMain giriş noktası
 ├── plugins/
-│   └── black_hole/
-│       └── black_hole.cpp          # Bağımsız eklenti: Kara Delik (Gargantua)
+│   ├── black_hole/
+│   │   └── black_hole.cpp          # Bağımsız eklenti: Kara Delik (Gargantua)
+│   └── quantum_matrix/
+│       └── quantum_matrix.cpp      # Bağımsız eklenti: Kuantum Matrix (Atlas veri yağmuru)
 ├── scenes/
-│   └── black_hole.ini              # Kara Delik canlı ayar dosyası (renk, hız, boyut, eğim)
+│   ├── black_hole.ini              # Kara Delik canlı ayar dosyası (renk, hız, boyut, eğim)
+│   └── quantum_matrix.ini          # Kuantum Matrix canlı ayar dosyası (renk, hız, yoğunluk, glitch)
 ├── build.ps1                       # Ana program + tüm eklentileri derler
 ├── build-plugin.ps1                # Yalnızca tek bir eklentiyi ~1.5 sn'de derler (hot-reload!)
 └── Makefile                        # mingw32-make ile artımlı derleme

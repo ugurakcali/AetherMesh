@@ -55,6 +55,7 @@ private:
 
     int builtinCount_ = 0;
     int mode_ = 0;
+    double fadeStart_ = -100.0;
     double themeStamp_ = -100.0;
 
     float bandsRaw_[Audio::Bands] = {};

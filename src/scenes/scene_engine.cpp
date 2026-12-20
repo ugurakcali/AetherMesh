@@ -103,7 +103,9 @@ void SceneEngine::SetMode(int m, bool instant)
 
     if (IScene* prev = ActiveScene()) prev->OnExit();
     mode_ = m;
-    modeStart = instant ? -100.0 : Diag::Now();
+    double now = Diag::Now();
+    modeStart = now;                        // 30 dk sahne değiştirme sayacı her zaman şimdiden başlar
+    fadeStart_ = instant ? -100.0 : now;    // açılışta geçiş efektini atla
     if (IScene* next = ActiveScene()) next->OnEnter(rc);
 }
 
@@ -196,7 +198,7 @@ bool SceneEngine::Frame(double t, double dt)
     scene->Draw(rc, fs);
 
     // Sahne değişiminde yumuşak açılış: zemini üstte giderek saydamlaştır
-    float fade = Clampf(static_cast<float>((t - modeStart) / 1.2), 0.f, 1.f);
+    float fade = Clampf(static_cast<float>((t - fadeStart_) / 1.2), 0.f, 1.f);
     if (fade < 1.f && rc.bg)
     {
         rc.bg->SetOpacity(1.f - fade);

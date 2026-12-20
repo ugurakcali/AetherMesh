@@ -38,6 +38,7 @@ all: $(TARGET) plugins
 plugins:
 	@mkdir -p scenes
 	$(CXX) -std=c++17 -O2 -DNDEBUG -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parameter -finput-charset=UTF-8 -ffunction-sections -fdata-sections -Isrc plugins/black_hole/black_hole.cpp -shared -static -Wl,--gc-sections -s -ld2d1 -ldwrite -lole32 -luser32 -o scenes/black_hole.dll
+	$(CXX) -std=c++17 -O2 -DNDEBUG -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parameter -finput-charset=UTF-8 -ffunction-sections -fdata-sections -Isrc plugins/quantum_matrix/quantum_matrix.cpp -shared -static -Wl,--gc-sections -s -ld2d1 -ldwrite -lole32 -luser32 -o scenes/quantum_matrix.dll
 
 $(TARGET): $(OBJS)
 	$(CXX) $^ $(LDFLAGS) $(LDLIBS) -o $@
