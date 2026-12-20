@@ -7,6 +7,7 @@
 #include "scenes/scene_base.h"
 
 #include <memory>
+#include <string>
 #include <vector>
 
 class SceneEngine
@@ -26,21 +27,25 @@ public:
     void Resize(int w, int h, float s);
     void ReleaseDevice();
 
-    int BuiltinCount() const { return builtinCount_; }
     int SceneCount() const { return static_cast<int>(scenes_.size()); }
     int ActiveIndex() const { return mode_; }
     const wchar_t* ActiveId() const;
     const wchar_t* ActiveName() const;
+    const wchar_t* SceneIdAt(int i) const;
+    const wchar_t* SceneNameAt(int i) const;
+    std::wstring SceneIniPathAt(int i) const;
     const wchar_t* const* SceneNames() const { return sceneNames_.data(); }
     const wchar_t* ScenesDir() const { return plugins_.ScenesDir().c_str(); }
 
     int FindById(const wchar_t* id) const;
     bool SyncPlugins();
+    void ReloadSceneConfig(int idx);
 
     void SetMode(int m, bool instant = false);
     bool Frame(double t, double dt);
 
     void SnapshotPng(const wchar_t* path, double t);
+    void SnapshotSceneTo(int idx, const wchar_t* path, int w, int h);
     void SnapshotAll(const wchar_t* dir);
     void WarmUpActive(double t);
 
@@ -53,7 +58,6 @@ private:
     std::vector<std::unique_ptr<IScene>> scenes_;
     std::vector<const wchar_t*> sceneNames_;
 
-    int builtinCount_ = 0;
     int mode_ = 0;
     double fadeStart_ = -100.0;
     double themeStamp_ = -100.0;

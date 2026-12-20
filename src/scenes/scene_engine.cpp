@@ -1,10 +1,5 @@
 #include "scenes/scene_engine.h"
 #include "core/diag.h"
-#include "scenes/aurora.h"
-#include "scenes/fireflies.h"
-#include "scenes/neon_mesh.h"
-#include "scenes/rainy_city.h"
-#include "scenes/synthwave.h"
 
 #include <cstdio>
 #include <cwchar>
@@ -14,16 +9,10 @@ bool SceneEngine::Init(const wchar_t* appDir)
     if (!rc.Init()) return false;
     if (!hud_.Init(rc.dw)) return false;
 
+    // Saf eklenti motoru: tüm sahneler scenes\*.dll kasetlerinden yüklenir.
     scenes_.clear();
-    scenes_.push_back(std::make_unique<NeonMeshScene>());
-    scenes_.push_back(std::make_unique<FirefliesScene>());
-    scenes_.push_back(std::make_unique<SynthwaveScene>());
-    scenes_.push_back(std::make_unique<AuroraScene>());
-    scenes_.push_back(std::make_unique<RainyCityScene>());
-    builtinCount_ = static_cast<int>(scenes_.size());
-
     plugins_.Init(appDir);
-    plugins_.Sync(rc, scenes_, mode_, builtinCount_);
+    plugins_.Sync(rc, scenes_, mode_, 0);
     RebuildSceneNames();
     return true;
 }
@@ -63,6 +52,26 @@ const wchar_t* SceneEngine::ActiveName() const
     return scenes_[static_cast<size_t>(mode_)]->Name();
 }
 
+const wchar_t* SceneEngine::SceneIdAt(int i) const
+{
+    if (i < 0 || i >= static_cast<int>(scenes_.size())) return L"";
+    return scenes_[static_cast<size_t>(i)]->Id();
+}
+
+const wchar_t* SceneEngine::SceneNameAt(int i) const
+{
+    if (i < 0 || i >= static_cast<int>(scenes_.size())) return L"";
+    return scenes_[static_cast<size_t>(i)]->Name();
+}
+
+std::wstring SceneEngine::SceneIniPathAt(int i) const
+{
+    if (i < 0 || i >= static_cast<int>(scenes_.size())) return L"";
+    IScene* sc = scenes_[static_cast<size_t>(i)].get();
+    if (!sc->IsPlugin()) return L"";
+    return static_cast<const PluginScene*>(sc)->IniPath();
+}
+
 int SceneEngine::FindById(const wchar_t* id) const
 {
     if (!id || !id[0]) return -1;
@@ -76,9 +85,15 @@ int SceneEngine::FindById(const wchar_t* id) const
 
 bool SceneEngine::SyncPlugins()
 {
-    bool changed = plugins_.Sync(rc, scenes_, mode_, builtinCount_);
+    bool changed = plugins_.Sync(rc, scenes_, mode_, 0);
     if (changed) RebuildSceneNames();
     return changed;
+}
+
+void SceneEngine::ReloadSceneConfig(int idx)
+{
+    if (idx < 0 || idx >= static_cast<int>(scenes_.size())) return;
+    PluginManager::ForceReloadScene(rc, scenes_[static_cast<size_t>(idx)].get());
 }
 
 void SceneEngine::Resize(int w, int h, float s)
@@ -104,12 +119,11 @@ void SceneEngine::SetMode(int m, bool instant)
     if (IScene* prev = ActiveScene()) prev->OnExit();
     mode_ = m;
     double now = Diag::Now();
-    modeStart = now;                        // 30 dk sahne değiştirme sayacı her zaman şimdiden başlar
-    fadeStart_ = instant ? -100.0 : now;    // açılışta geçiş efektini atla
+    modeStart = now;                     // 30 dk sahne değiştirme sayacı her zaman şimdiden başlar
+    fadeStart_ = instant ? -100.0 : now; // açılışta geçiş efektini atla
     if (IScene* next = ActiveScene()) next->OnEnter(rc);
 }
 
-// true: başarılı, false: cihaz kayboldu
 bool SceneEngine::Frame(double t, double dt)
 {
     if (!rc.EnsureTarget()) return false;
@@ -135,7 +149,6 @@ bool SceneEngine::Frame(double t, double dt)
         scene->OnThemeChanged(rc);
     }
 
-    // Ses analizi ve yumuşatma
     bool active = Audio::Read(bandsRaw_);
     musicVis_ += ((active ? 1.0 : 0.0) - musicVis_) * (1.0 - exp(-dt * 3.0));
     double up = 1.0 - exp(-dt * 25.0);
@@ -147,7 +160,6 @@ bool SceneEngine::Frame(double t, double dt)
     }
     bass_ = (bands_[0] + bands_[1] + bands_[2] + bands_[3]) / 4.0 * musicVis_;
 
-    // Fare takibi
     POINT cp;
     GetCursorPos(&cp);
     mx_ = (cp.x - rc.originX) / rc.scale;
@@ -180,7 +192,7 @@ bool SceneEngine::Frame(double t, double dt)
     rc.rt->SetTransform(D2D1::Matrix3x2F::Identity());
     D2D1_RECT_F full = D2D1::RectF(0, 0, rc.W, rc.H);
 
-    if (scene->UsesThemeBackground()) // kendi gökyüzünü çizen sahnelerde zemin boşuna boyanmasın
+    if (scene->UsesThemeBackground())
     {
         if (rc.bg) rc.rt->FillRectangle(full, rc.bg);
         else rc.rt->Clear(D2D1::ColorF(0, 0, 0));
@@ -197,7 +209,6 @@ bool SceneEngine::Frame(double t, double dt)
 
     scene->Draw(rc, fs);
 
-    // Sahne değişiminde yumuşak açılış: zemini üstte giderek saydamlaştır
     float fade = Clampf(static_cast<float>((t - fadeStart_) / 1.2), 0.f, 1.f);
     if (fade < 1.f && rc.bg)
     {
@@ -238,6 +249,19 @@ void SceneEngine::SnapshotPng(const wchar_t* path, double t)
     rc.SnapshotPng(path, onLost, render);
 }
 
+void SceneEngine::SnapshotSceneTo(int idx, const wchar_t* path, int w, int h)
+{
+    if (idx < 0 || idx >= SceneCount()) return;
+    SetOrigin(0, 0);
+    Resize(w, h, 1.f);
+    rc.W = static_cast<float>(w);
+    rc.H = static_cast<float>(h);
+    SetMode(idx, true);
+    double t = Diag::Now();
+    WarmUpActive(t);
+    SnapshotPng(path, t);
+}
+
 void SceneEngine::WarmUpActive(double t)
 {
     if (IScene* cur = ActiveScene()) cur->WarmUp(rc, t);
@@ -248,7 +272,7 @@ void SceneEngine::SnapshotAll(const wchar_t* dir)
     int keep = mode_;
     for (int s = 0; s < SceneCount(); s++)
     {
-        SetMode(s, true); // açılış geçişi olmadan
+        SetMode(s, true);
         double t = Diag::Now();
         if (IScene* cur = ActiveScene()) cur->WarmUp(rc, t);
         wchar_t path[MAX_PATH];

@@ -20,6 +20,7 @@ public:
     void Unload();
 
     const std::wstring& DllPath() const { return dllPath_; }
+    const std::wstring& IniPath() const { return iniPath_; }
     bool IsLoaded() const { return module_ != nullptr && desc_ != nullptr && inst_ != nullptr; }
 
     const wchar_t* Id() const override { return id_.c_str(); }
@@ -67,6 +68,8 @@ public:
     // silinen eklentiyi güvenle kaldırır. Liste değiştiyse true döner.
     bool Sync(RenderContext& rc, std::vector<std::unique_ptr<IScene>>& scenes,
               int& activeIdx, int builtinCount);
+
+    static bool ForceReloadScene(RenderContext& rc, IScene* scene);
 
 private:
     std::wstring scenesDir_;

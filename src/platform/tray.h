@@ -15,6 +15,7 @@ namespace Tray
         ID_CYCLE,
         ID_OPEN_SCENES,
         ID_RELOAD_SCENES,
+        ID_OPEN_GUI,
         ID_SCENE0 = 200
     };
 
@@ -23,7 +24,7 @@ namespace Tray
     public:
         void Add(HWND msgWnd);
         void Remove();
-        void ShowMenu(HWND msgWnd, const wchar_t* const* sceneNames, int sceneCount, int builtinCount,
+        void ShowMenu(HWND msgWnd, const wchar_t* const* sceneNames, int sceneCount,
                       int activeScene, bool cycleEnabled, bool manualPause) const;
 
     private:

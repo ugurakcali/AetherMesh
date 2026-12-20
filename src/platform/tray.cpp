@@ -114,17 +114,17 @@ namespace Tray
         }
     }
 
-    void TrayIcon::ShowMenu(HWND msgWnd, const wchar_t* const* sceneNames, int sceneCount, int builtinCount,
+    void TrayIcon::ShowMenu(HWND msgWnd, const wchar_t* const* sceneNames, int sceneCount,
                             int activeScene, bool cycleEnabled, bool manualPause) const
     {
         HMENU m = CreatePopupMenu();
+        AppendMenuW(m, MF_STRING, ID_OPEN_GUI, L"Galeri ve Ayarlar...");
+        SetMenuDefaultItem(m, ID_OPEN_GUI, FALSE);
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+
         HMENU sm = CreatePopupMenu();
         for (int i = 0; i < sceneCount; i++)
-        {
-            if (i == builtinCount && builtinCount < sceneCount)
-                AppendMenuW(sm, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(sm, MF_STRING, ID_SCENE0 + i, sceneNames[i]);
-        }
         if (sceneCount > 0)
             CheckMenuRadioItem(sm, ID_SCENE0, ID_SCENE0 + sceneCount - 1, ID_SCENE0 + activeScene, MF_BYCOMMAND);
         AppendMenuW(sm, MF_SEPARATOR, 0, nullptr);

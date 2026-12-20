@@ -5,6 +5,7 @@
 #include "platform/desktop.h"
 #include "platform/tray.h"
 #include "scenes/scene_engine.h"
+#include "ui/settings_gui.h"
 
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -211,14 +212,15 @@ namespace App
             UpdateRunState();
 
             // Her 500 ms'de bir scenes\ klasöründeki DLL ve INI değişikliklerini canlı denetle
-            if ((++g_monTicks & 1) == 0)
-                g_engine.SyncPlugins();
+            if ((++g_monTicks & 1) == 0 && g_engine.SyncPlugins())
+                SettingsGui::NotifyChanged();
 
             if (g_cycle && Diag::Now() - g_engine.modeStart > 1800.0 && !g_autoPause)
             {
                 int s = (g_engine.ActiveIndex() + 1) % g_engine.SceneCount();
                 g_engine.SetMode(s);
                 SaveActiveScene();
+                SettingsGui::NotifyChanged();
             }
         }
 
@@ -226,6 +228,7 @@ namespace App
         {
             if (g_exiting) return;
             g_exiting = true;
+            SettingsGui::Close();
             KillTimer(g_msgWnd, TIMER_MON);
             KillTimer(g_msgWnd, TIMER_TB);
             Audio::Stop();
@@ -233,6 +236,69 @@ namespace App
             g_tray.Remove();
             if (g_wall && IsWindow(g_wall)) DestroyWindow(g_wall);
             Platform::RefreshWallpaper();
+        }
+
+        void SpawnThumbnailGenerator(bool forceAll)
+        {
+            wchar_t exe[MAX_PATH] = {};
+            GetModuleFileNameW(nullptr, exe, MAX_PATH);
+            std::wstring args = forceAll ? L"--thumbs-all" : L"--thumbs";
+            ShellExecuteW(nullptr, nullptr, exe, args.c_str(), Diag::g_dir, SW_HIDE);
+        }
+
+        void WireGui()
+        {
+            GuiCallbacks cbs;
+            cbs.getSceneCount = [] { return g_engine.SceneCount(); };
+            cbs.getActiveIndex = [] { return g_engine.ActiveIndex(); };
+            cbs.getSceneId = [](int i) { return g_engine.SceneIdAt(i); };
+            cbs.getSceneName = [](int i) { return g_engine.SceneNameAt(i); };
+            cbs.getSceneIniPath = [](int i) { return g_engine.SceneIniPathAt(i); };
+            cbs.getScenesDir = [] { return g_engine.ScenesDir(); };
+
+            cbs.getPaused = [] { return g_manualPause; };
+            cbs.getCycle = [] { return g_cycle; };
+            cbs.getStartup = [] { return Config::IsStartupEnabled(); };
+
+            cbs.selectScene = [](int idx) {
+                if (idx >= 0 && idx < g_engine.SceneCount())
+                {
+                    g_engine.SetMode(idx);
+                    SaveActiveScene();
+                    Diag::Log(L"sahne (GUI): %ls", g_engine.ActiveName());
+                }
+            };
+            cbs.togglePause = [] {
+                g_manualPause = !g_manualPause;
+                UpdateRunState();
+            };
+            cbs.toggleCycle = [] {
+                g_cycle = !g_cycle;
+                Config::SetDword(L"Cycle", g_cycle ? 1 : 0);
+            };
+            cbs.toggleStartup = [] {
+                Config::ToggleStartup();
+            };
+            cbs.openScenesDir = [] {
+                ShellExecuteW(nullptr, L"open", g_engine.ScenesDir(), nullptr, nullptr, SW_SHOWNORMAL);
+            };
+            cbs.reloadScenes = [] {
+                g_engine.SyncPlugins();
+            };
+            cbs.reloadSceneConfig = [](int idx) {
+                g_engine.ReloadSceneConfig(idx);
+            };
+            cbs.ensureThumbnails = [](bool forceAll) {
+                if (forceAll) { SpawnThumbnailGenerator(true); return; }
+                bool missing = false;
+                for (int i = 0; i < g_engine.SceneCount(); i++)
+                {
+                    std::wstring p = SettingsGui::ThumbPathFor(g_engine.SceneIdAt(i));
+                    if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) { missing = true; break; }
+                }
+                if (missing) SpawnThumbnailGenerator(false);
+            };
+            SettingsGui::Init(g_inst, cbs);
         }
 
         void DiagTick()
@@ -329,24 +395,30 @@ namespace App
                 {
                     g_engine.SyncPlugins();
                     g_tray.ShowMenu(g_msgWnd, g_engine.SceneNames(), g_engine.SceneCount(),
-                                    g_engine.BuiltinCount(), g_engine.ActiveIndex(), g_cycle, g_manualPause);
+                                    g_engine.ActiveIndex(), g_cycle, g_manualPause);
                 }
-                else if (l == WM_LBUTTONDBLCLK)
+                else if (l == WM_LBUTTONUP || l == WM_LBUTTONDBLCLK)
                 {
-                    g_manualPause = !g_manualPause;
-                    UpdateRunState();
+                    g_engine.SyncPlugins();
+                    SettingsGui::Open();
                 }
                 return 0;
 
             case WM_COMMAND:
                 switch (LOWORD(w))
                 {
+                case Tray::ID_OPEN_GUI:
+                    g_engine.SyncPlugins();
+                    SettingsGui::Open();
+                    break;
                 case Tray::ID_PAUSE:
                     g_manualPause = !g_manualPause;
                     UpdateRunState();
+                    SettingsGui::NotifyChanged();
                     break;
                 case Tray::ID_STARTUP:
                     Config::ToggleStartup();
+                    SettingsGui::NotifyChanged();
                     break;
                 case Tray::ID_EXIT:
                     Cleanup();
@@ -355,12 +427,14 @@ namespace App
                 case Tray::ID_CYCLE:
                     g_cycle = !g_cycle;
                     Config::SetDword(L"Cycle", g_cycle ? 1 : 0);
+                    SettingsGui::NotifyChanged();
                     break;
                 case Tray::ID_OPEN_SCENES:
                     ShellExecuteW(nullptr, L"open", g_engine.ScenesDir(), nullptr, nullptr, SW_SHOWNORMAL);
                     break;
                 case Tray::ID_RELOAD_SCENES:
                     g_engine.SyncPlugins();
+                    SettingsGui::NotifyChanged();
                     break;
                 default:
                     if (LOWORD(w) >= Tray::ID_SCENE0 && LOWORD(w) < Tray::ID_SCENE0 + g_engine.SceneCount())
@@ -368,6 +442,7 @@ namespace App
                         int s = LOWORD(w) - Tray::ID_SCENE0;
                         g_engine.SetMode(s);
                         SaveActiveScene();
+                        SettingsGui::NotifyChanged();
                         Diag::Log(L"sahne: %ls", g_engine.ActiveName());
                     }
                     break;
@@ -437,6 +512,57 @@ namespace App
             }
         }
 
+        // Önbelleğe 16:9 küçük önizleme PNG'leri üret: --thumbs (eksikler) veya --thumbs-all (tümü)
+        if (cmd && (wcsstr(cmd, L"--thumbs-all") || wcsstr(cmd, L"--thumbs")))
+        {
+            bool forceAll = wcsstr(cmd, L"--thumbs-all") != nullptr;
+            Platform::InitWin32Apis();
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            std::wstring baseDir = ResolvePluginBaseDir();
+            if (g_engine.Init(baseDir.c_str()))
+            {
+                for (int i = 0; i < g_engine.SceneCount(); i++)
+                {
+                    std::wstring tp = SettingsGui::ThumbPathFor(g_engine.SceneIdAt(i));
+                    if (!forceAll && GetFileAttributesW(tp.c_str()) != INVALID_FILE_ATTRIBUTES)
+                        continue;
+                    g_engine.SnapshotSceneTo(i, tp.c_str(), 480, 270);
+                }
+                g_engine.Shutdown();
+            }
+            CoUninitialize();
+            return 0;
+        }
+
+        // GUI PNG ekran görüntüsü (tanı): AetherMesh.exe --gui-snap <dosyaYolu>
+        if (cmd)
+        {
+            if (const wchar_t* gp = wcsstr(cmd, L"--gui-snap "))
+            {
+                wchar_t outPath[MAX_PATH] = {};
+                if (swscanf(gp + 11, L"%259ls", outPath) == 1 && outPath[0])
+                {
+                    Platform::InitWin32Apis();
+                    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                    std::wstring baseDir = ResolvePluginBaseDir();
+                    if (g_engine.Init(baseDir.c_str()))
+                    {
+                        wchar_t savedId[128] = {};
+                        if (Config::GetString(L"SceneId", savedId, 128))
+                        {
+                            int byId = g_engine.FindById(savedId);
+                            if (byId >= 0) g_engine.SetMode(byId, true);
+                        }
+                        WireGui();
+                        SettingsGui::SnapshotPng(outPath, 1080, 720);
+                        g_engine.Shutdown();
+                    }
+                    CoUninitialize();
+                    return 0;
+                }
+            }
+        }
+
         HANDLE mtx = CreateMutexW(nullptr, TRUE, L"AetherMesh.SingleInstance.v2");
         if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
         g_exitEvent = CreateEventW(nullptr, TRUE, FALSE, L"AetherMesh.Exit.v2");
@@ -486,8 +612,10 @@ namespace App
         g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 
         Audio::StartThread();
+        WireGui();
         CreateWall();
         g_tray.Add(g_msgWnd);
+        if (cmd && wcsstr(cmd, L"--gui")) SettingsGui::Open();
 
         SetTimer(g_msgWnd, TIMER_MON, 250, nullptr);
         SetTimer(g_msgWnd, TIMER_TRIM, 6000, nullptr); // açılıştan sonra başlangıç çöplerini bırak

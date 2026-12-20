@@ -27,13 +27,8 @@ $Sources = @(
     "src/render/hud.cpp",
     "src/plugins/ini_config.cpp",
     "src/plugins/plugin_manager.cpp",
-    "src/scenes/sky_helpers.cpp",
-    "src/scenes/neon_mesh.cpp",
-    "src/scenes/fireflies.cpp",
-    "src/scenes/synthwave.cpp",
-    "src/scenes/aurora.cpp",
-    "src/scenes/rainy_city.cpp",
     "src/scenes/scene_engine.cpp",
+    "src/ui/settings_gui.cpp",
     "src/app/app.cpp",
     "src/app/main.cpp"
 )
@@ -55,7 +50,7 @@ if ($Config -eq "Release") {
 
 $Libs = @(
     "-ld2d1", "-ldwrite", "-ldwmapi", "-lole32", "-lwindowscodecs",
-    "-lpsapi", "-lshell32", "-lgdi32", "-luser32", "-ladvapi32", "-luuid"
+    "-lpsapi", "-lshell32", "-lgdi32", "-luser32", "-ladvapi32", "-lcomdlg32", "-luuid"
 )
 
 $NewestHeader = (Get-ChildItem -Path (Join-Path $Root "src") -Recurse -Filter "*.h" | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum

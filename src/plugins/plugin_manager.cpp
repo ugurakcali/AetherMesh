@@ -423,3 +423,9 @@ bool PluginManager::Sync(RenderContext& rc, std::vector<std::unique_ptr<IScene>>
 
     return listChanged;
 }
+
+bool PluginManager::ForceReloadScene(RenderContext& rc, IScene* scene)
+{
+    if (!scene || !scene->IsPlugin()) return false;
+    return static_cast<PluginScene*>(scene)->ReloadConfigIfChanged(rc);
+}
