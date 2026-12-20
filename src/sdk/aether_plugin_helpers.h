@@ -189,7 +189,8 @@ namespace AetherSdk
         template <class F>
         void Bake(const AetherHostApi* h, F draw)
         {
-            float k = fminf(1.f, h->scale * h->renderK);
+            // HiDPI ekranlarda (2560x1600 / 4K) keskinlik için doğal piksel çözünürlüğünde fırınla (en çok 2x)
+            float k = Clampf(h->scale * h->renderK, 1.0f, 2.0f);
             if (baked || FAILED(h->rt->CreateCompatibleRenderTarget(
                     D2D1::SizeF(h->W, h->H),
                     D2D1::SizeU(static_cast<UINT32>(h->W * k + 0.5f), static_cast<UINT32>(h->H * k + 0.5f)),
