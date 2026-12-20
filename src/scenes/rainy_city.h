@@ -6,6 +6,7 @@
 class RainyCityScene final : public IScene
 {
 public:
+    const wchar_t* Id() const override { return L"rainy_city"; }
     const wchar_t* Name() const override { return L"Yağmurlu Şehir"; }
 
     void OnExit() override;

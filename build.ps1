@@ -2,6 +2,7 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$Config = "Release",
     [switch]$Clean,
+    [switch]$SkipPlugins,
     [string]$Out = "AetherMesh.exe"
 )
 
@@ -24,6 +25,8 @@ $Sources = @(
     "src/platform/tray.cpp",
     "src/render/renderer.cpp",
     "src/render/hud.cpp",
+    "src/plugins/ini_config.cpp",
+    "src/plugins/plugin_manager.cpp",
     "src/scenes/sky_helpers.cpp",
     "src/scenes/neon_mesh.cpp",
     "src/scenes/fireflies.cpp",
@@ -80,3 +83,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $sizeKB = [math]::Round((Get-Item $OutExe).Length / 1KB, 1)
 Write-Host "Tamamlandi: $OutExe ($sizeKB KB)"
+
+if (-not $SkipPlugins) {
+    & (Join-Path $Root "build-plugin.ps1") -Name "all" -Config $Config
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}

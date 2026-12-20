@@ -6,6 +6,7 @@
 class AuroraScene final : public IScene
 {
 public:
+    const wchar_t* Id() const override { return L"aurora"; }
     const wchar_t* Name() const override { return L"Kuzey Işıkları"; }
 
     void OnEnter(RenderContext& rc) override;

@@ -7,8 +7,9 @@
 #include "scenes/synthwave.h"
 
 #include <cstdio>
+#include <cwchar>
 
-bool SceneEngine::Init()
+bool SceneEngine::Init(const wchar_t* appDir)
 {
     if (!rc.Init()) return false;
     if (!hud_.Init(rc.dw)) return false;
@@ -19,9 +20,11 @@ bool SceneEngine::Init()
     scenes_.push_back(std::make_unique<SynthwaveScene>());
     scenes_.push_back(std::make_unique<AuroraScene>());
     scenes_.push_back(std::make_unique<RainyCityScene>());
+    builtinCount_ = static_cast<int>(scenes_.size());
 
-    sceneNames_.clear();
-    for (const auto& s : scenes_) sceneNames_.push_back(s->Name());
+    plugins_.Init(appDir);
+    plugins_.Sync(rc, scenes_, mode_, builtinCount_);
+    RebuildSceneNames();
     return true;
 }
 
@@ -30,8 +33,16 @@ void SceneEngine::Shutdown()
     if (IScene* cur = ActiveScene()) cur->OnExit();
     scenes_.clear();
     sceneNames_.clear();
+    plugins_.CleanupShadowDir();
     hud_.Shutdown();
     rc.Shutdown();
+}
+
+void SceneEngine::RebuildSceneNames()
+{
+    sceneNames_.clear();
+    sceneNames_.reserve(scenes_.size());
+    for (const auto& s : scenes_) sceneNames_.push_back(s->Name());
 }
 
 IScene* SceneEngine::ActiveScene()
@@ -40,10 +51,34 @@ IScene* SceneEngine::ActiveScene()
     return scenes_[static_cast<size_t>(mode_)].get();
 }
 
+const wchar_t* SceneEngine::ActiveId() const
+{
+    if (mode_ < 0 || mode_ >= static_cast<int>(scenes_.size())) return L"";
+    return scenes_[static_cast<size_t>(mode_)]->Id();
+}
+
 const wchar_t* SceneEngine::ActiveName() const
 {
     if (mode_ < 0 || mode_ >= static_cast<int>(scenes_.size())) return L"";
     return scenes_[static_cast<size_t>(mode_)]->Name();
+}
+
+int SceneEngine::FindById(const wchar_t* id) const
+{
+    if (!id || !id[0]) return -1;
+    for (size_t i = 0; i < scenes_.size(); i++)
+    {
+        if (_wcsicmp(scenes_[i]->Id(), id) == 0)
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
+bool SceneEngine::SyncPlugins()
+{
+    bool changed = plugins_.Sync(rc, scenes_, mode_, builtinCount_);
+    if (changed) RebuildSceneNames();
+    return changed;
 }
 
 void SceneEngine::Resize(int w, int h, float s)
@@ -199,6 +234,11 @@ void SceneEngine::SnapshotPng(const wchar_t* path, double t)
         Frame(t, 0.016);
     };
     rc.SnapshotPng(path, onLost, render);
+}
+
+void SceneEngine::WarmUpActive(double t)
+{
+    if (IScene* cur = ActiveScene()) cur->WarmUp(rc, t);
 }
 
 void SceneEngine::SnapshotAll(const wchar_t* dir)

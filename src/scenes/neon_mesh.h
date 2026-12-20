@@ -12,6 +12,7 @@ public:
     static constexpr float MouseR = 210.f;
     static constexpr float GridSize = 56.f;
 
+    const wchar_t* Id() const override { return L"neon_mesh"; }
     const wchar_t* Name() const override { return L"Neon Ağ"; }
     bool UsesThemeBackground() const override { return true; }
 

@@ -6,6 +6,7 @@
 class SynthwaveScene final : public IScene
 {
 public:
+    const wchar_t* Id() const override { return L"synthwave"; }
     const wchar_t* Name() const override { return L"Retro Gün Batımı"; }
 
     void OnEnter(RenderContext& rc) override;

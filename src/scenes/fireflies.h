@@ -6,6 +6,7 @@
 class FirefliesScene final : public IScene
 {
 public:
+    const wchar_t* Id() const override { return L"fireflies"; }
     const wchar_t* Name() const override { return L"Ateşböcekleri"; }
     bool UsesThemeBackground() const override { return true; }
 

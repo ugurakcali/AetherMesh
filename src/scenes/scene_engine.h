@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/audio.h"
+#include "plugins/plugin_manager.h"
 #include "render/hud.h"
 #include "render/renderer.h"
 #include "scenes/scene_base.h"
@@ -17,7 +18,7 @@ public:
     double perfDraw = 0.0;
     double perfEnd = 0.0;
 
-    bool Init();
+    bool Init(const wchar_t* appDir);
     void Shutdown();
 
     void SetHwnd(HWND hwnd) { rc.hwnd = hwnd; }
@@ -25,24 +26,34 @@ public:
     void Resize(int w, int h, float s);
     void ReleaseDevice();
 
+    int BuiltinCount() const { return builtinCount_; }
     int SceneCount() const { return static_cast<int>(scenes_.size()); }
     int ActiveIndex() const { return mode_; }
+    const wchar_t* ActiveId() const;
     const wchar_t* ActiveName() const;
     const wchar_t* const* SceneNames() const { return sceneNames_.data(); }
+    const wchar_t* ScenesDir() const { return plugins_.ScenesDir().c_str(); }
+
+    int FindById(const wchar_t* id) const;
+    bool SyncPlugins();
 
     void SetMode(int m, bool instant = false);
     bool Frame(double t, double dt);
 
     void SnapshotPng(const wchar_t* path, double t);
     void SnapshotAll(const wchar_t* dir);
+    void WarmUpActive(double t);
 
 private:
     IScene* ActiveScene();
+    void RebuildSceneNames();
 
     Hud hud_;
+    PluginManager plugins_;
     std::vector<std::unique_ptr<IScene>> scenes_;
     std::vector<const wchar_t*> sceneNames_;
 
+    int builtinCount_ = 0;
     int mode_ = 0;
     double themeStamp_ = -100.0;
 

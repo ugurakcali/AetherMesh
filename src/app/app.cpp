@@ -7,6 +7,7 @@
 #include "scenes/scene_engine.h"
 
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <cstdio>
 #include <cwchar>
 
@@ -37,7 +38,34 @@ namespace App
         double g_lastRecreate = -100.0;
         int g_frames = 0;
         int g_diagTicks = 0;
+        int g_monTicks = 0;
         wchar_t g_lastReason[160] = L"";
+
+        void SaveActiveScene()
+        {
+            Config::SetDword(L"Scene", static_cast<DWORD>(g_engine.ActiveIndex()));
+            Config::SetString(L"SceneId", g_engine.ActiveId());
+        }
+
+        // Eklenti klasörü: önce exe klasöründeki scenes\, yoksa geçerli çalışma klasöründeki scenes\ kullanılır
+        std::wstring ResolvePluginBaseDir()
+        {
+            std::wstring exeBase = Diag::g_dir;
+            WIN32_FIND_DATAW fd = {};
+            HANDLE h = FindFirstFileW((exeBase + L"scenes\\*.dll").c_str(), &fd);
+            if (h != INVALID_HANDLE_VALUE) { FindClose(h); return exeBase; }
+
+            wchar_t cwd[MAX_PATH] = {};
+            if (GetCurrentDirectoryW(MAX_PATH, cwd))
+            {
+                std::wstring cwdBase = cwd;
+                if (!cwdBase.empty() && cwdBase.back() != L'\\') cwdBase.push_back(L'\\');
+                DWORD attr = GetFileAttributesW((cwdBase + L"scenes").c_str());
+                if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
+                    return cwdBase;
+            }
+            return exeBase;
+        }
 
         bool Running()
         {
@@ -181,11 +209,16 @@ namespace App
             }
 
             UpdateRunState();
+
+            // Her 500 ms'de bir scenes\ klasöründeki DLL ve INI değişikliklerini canlı denetle
+            if ((++g_monTicks & 1) == 0)
+                g_engine.SyncPlugins();
+
             if (g_cycle && Diag::Now() - g_engine.modeStart > 1800.0 && !g_autoPause)
             {
                 int s = (g_engine.ActiveIndex() + 1) % g_engine.SceneCount();
                 g_engine.SetMode(s);
-                Config::SetDword(L"Scene", static_cast<DWORD>(s));
+                SaveActiveScene();
             }
         }
 
@@ -293,8 +326,11 @@ namespace App
 
             case Tray::WM_TRAY:
                 if (l == WM_RBUTTONUP || l == WM_CONTEXTMENU)
+                {
+                    g_engine.SyncPlugins();
                     g_tray.ShowMenu(g_msgWnd, g_engine.SceneNames(), g_engine.SceneCount(),
-                                    g_engine.ActiveIndex(), g_cycle, g_manualPause);
+                                    g_engine.BuiltinCount(), g_engine.ActiveIndex(), g_cycle, g_manualPause);
+                }
                 else if (l == WM_LBUTTONDBLCLK)
                 {
                     g_manualPause = !g_manualPause;
@@ -320,12 +356,18 @@ namespace App
                     g_cycle = !g_cycle;
                     Config::SetDword(L"Cycle", g_cycle ? 1 : 0);
                     break;
+                case Tray::ID_OPEN_SCENES:
+                    ShellExecuteW(nullptr, L"open", g_engine.ScenesDir(), nullptr, nullptr, SW_SHOWNORMAL);
+                    break;
+                case Tray::ID_RELOAD_SCENES:
+                    g_engine.SyncPlugins();
+                    break;
                 default:
                     if (LOWORD(w) >= Tray::ID_SCENE0 && LOWORD(w) < Tray::ID_SCENE0 + g_engine.SceneCount())
                     {
                         int s = LOWORD(w) - Tray::ID_SCENE0;
                         g_engine.SetMode(s);
-                        Config::SetDword(L"Scene", static_cast<DWORD>(s));
+                        SaveActiveScene();
                         Diag::Log(L"sahne: %ls", g_engine.ActiveName());
                     }
                     break;
@@ -361,6 +403,40 @@ namespace App
             return 0;
         }
 
+        // Ekran dışı PNG önizleme: AetherMesh.exe --snap <sahneNoVeyaId> <dosyaYolu>
+        if (cmd)
+        {
+            if (const wchar_t* sp = wcsstr(cmd, L"--snap "))
+            {
+                wchar_t sceneArg[128] = {};
+                wchar_t outPath[MAX_PATH] = {};
+                if (swscanf(sp + 7, L"%127ls %259ls", sceneArg, outPath) == 2 && outPath[0])
+                {
+                    Platform::InitWin32Apis();
+                    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                    int rcCode = 1;
+                    std::wstring baseDir = ResolvePluginBaseDir();
+                    if (g_engine.Init(baseDir.c_str()))
+                    {
+                        int sceneIdx = g_engine.FindById(sceneArg);
+                        if (sceneIdx < 0) sceneIdx = _wtoi(sceneArg);
+                        g_engine.SetOrigin(0, 0);
+                        g_engine.Resize(1920, 1080, 1.f);
+                        g_engine.rc.W = 1920.f;
+                        g_engine.rc.H = 1080.f;
+                        g_engine.SetMode(sceneIdx, true);
+                        double t = Diag::Now();
+                        g_engine.WarmUpActive(t);
+                        g_engine.SnapshotPng(outPath, t);
+                        g_engine.Shutdown();
+                        rcCode = 0;
+                    }
+                    CoUninitialize();
+                    return rcCode;
+                }
+            }
+        }
+
         HANDLE mtx = CreateMutexW(nullptr, TRUE, L"AetherMesh.SingleInstance.v2");
         if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
         g_exitEvent = CreateEventW(nullptr, TRUE, FALSE, L"AetherMesh.Exit.v2");
@@ -369,7 +445,8 @@ namespace App
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         Diag::LogMem(L"başlangıç");
 
-        if (!g_engine.Init())
+        std::wstring baseDir = ResolvePluginBaseDir();
+        if (!g_engine.Init(baseDir.c_str()))
         {
             Diag::Log(L"Direct2D başlatılamadı");
             CloseHandle(mtx);
@@ -380,6 +457,12 @@ namespace App
 
         {
             int s = static_cast<int>(Config::GetDword(L"Scene", 0));
+            wchar_t savedId[128] = {};
+            if (Config::GetString(L"SceneId", savedId, 128))
+            {
+                int byId = g_engine.FindById(savedId);
+                if (byId >= 0) s = byId;
+            }
             g_cycle = Config::GetDword(L"Cycle", 0) != 0;
             Diag::ReadSceneOverride(s, Diag::g_skip);
             g_engine.SetMode(s, true);

@@ -114,16 +114,24 @@ namespace Tray
         }
     }
 
-    void TrayIcon::ShowMenu(HWND msgWnd, const wchar_t* const* sceneNames, int sceneCount,
+    void TrayIcon::ShowMenu(HWND msgWnd, const wchar_t* const* sceneNames, int sceneCount, int builtinCount,
                             int activeScene, bool cycleEnabled, bool manualPause) const
     {
         HMENU m = CreatePopupMenu();
         HMENU sm = CreatePopupMenu();
         for (int i = 0; i < sceneCount; i++)
+        {
+            if (i == builtinCount && builtinCount < sceneCount)
+                AppendMenuW(sm, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(sm, MF_STRING, ID_SCENE0 + i, sceneNames[i]);
-        CheckMenuRadioItem(sm, ID_SCENE0, ID_SCENE0 + sceneCount - 1, ID_SCENE0 + activeScene, MF_BYCOMMAND);
+        }
+        if (sceneCount > 0)
+            CheckMenuRadioItem(sm, ID_SCENE0, ID_SCENE0 + sceneCount - 1, ID_SCENE0 + activeScene, MF_BYCOMMAND);
         AppendMenuW(sm, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(sm, MF_STRING | (cycleEnabled ? MF_CHECKED : 0), ID_CYCLE, L"Sırayla değiştir (30 dk)");
+        AppendMenuW(sm, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(sm, MF_STRING, ID_OPEN_SCENES, L"Sahneler klasörünü aç");
+        AppendMenuW(sm, MF_STRING, ID_RELOAD_SCENES, L"Sahneleri yenile");
 
         AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(sm), L"Sahne");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);

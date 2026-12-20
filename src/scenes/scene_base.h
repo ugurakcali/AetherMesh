@@ -20,8 +20,10 @@ class IScene
 public:
     virtual ~IScene() = default;
 
+    virtual const wchar_t* Id() const = 0;
     virtual const wchar_t* Name() const = 0;
     virtual bool UsesThemeBackground() const { return false; }
+    virtual bool IsPlugin() const { return false; }
 
     virtual void OnEnter(RenderContext& rc) { (void)rc; }
     virtual void OnExit() {}
