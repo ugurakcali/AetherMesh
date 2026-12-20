@@ -36,7 +36,7 @@ plugins:
 $(TARGET): $(OBJS)
 	$(CXX) $^ $(LDFLAGS) $(LDLIBS) -o $@
 
-$(BUILD)/app_res.o: src/app/app.rc src/app/app.manifest
+$(BUILD)/app_res.o: src/app/app.rc src/app/app.manifest src/app/aethermesh.ico
 	@mkdir -p $(dir $@)
 	$(WINDRES) src/app/app.rc -O coff -o $@
 

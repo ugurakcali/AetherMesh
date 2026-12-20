@@ -92,6 +92,16 @@ namespace Tray
         }
     }
 
+    HICON LoadAppIcon(HINSTANCE inst, int size)
+    {
+        if (inst)
+        {
+            HICON h = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+            if (h) return h;
+        }
+        return MakeIcon(size);
+    }
+
     void TrayIcon::Add(HWND msgWnd)
     {
         nid_.cbSize = sizeof(nid_);
@@ -99,7 +109,7 @@ namespace Tray
         nid_.uID = 1;
         nid_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         nid_.uCallbackMessage = WM_TRAY;
-        if (!nid_.hIcon) nid_.hIcon = MakeIcon(GetSystemMetrics(SM_CXSMICON));
+        if (!nid_.hIcon) nid_.hIcon = LoadAppIcon(GetModuleHandleW(nullptr), GetSystemMetrics(SM_CXSMICON));
         wcscpy(nid_.szTip, L"AetherMesh");
         Shell_NotifyIconW(NIM_ADD, &nid_);
     }

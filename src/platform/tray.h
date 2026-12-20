@@ -19,6 +19,8 @@ namespace Tray
         ID_SCENE0 = 200
     };
 
+    HICON LoadAppIcon(HINSTANCE inst, int size);
+
     class TrayIcon
     {
     public:

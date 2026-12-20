@@ -1,5 +1,6 @@
 #include "ui/settings_gui.h"
 #include "platform/desktop.h"
+#include "platform/tray.h"
 
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -73,10 +74,12 @@ namespace SettingsGui
 
         ID2D1Factory* g_factory = nullptr;
         IDWriteFactory* g_dw = nullptr;
-        IDWriteTextFormat *g_fmtTitle = nullptr, *g_fmtSub = nullptr, *g_fmtSec = nullptr, *g_fmtBody = nullptr, *g_fmtSmall = nullptr, *g_fmtBadge = nullptr;
+        IDWriteTextFormat *g_fmtTitle = nullptr, *g_fmtSub = nullptr, *g_fmtBody = nullptr, *g_fmtSmall = nullptr, *g_fmtBadge = nullptr;
+        IDWriteInlineObject* g_trimSign = nullptr;
         ID2D1HwndRenderTarget* g_rt = nullptr;
         ID2D1SolidColorBrush* g_br = nullptr;
         IWICImagingFactory* g_wic = nullptr;
+        HICON g_iconBig = nullptr, g_iconSmall = nullptr;
 
         std::unordered_map<std::wstring, ID2D1Bitmap*> g_thumbs;
         std::vector<HitTarget> g_hits;
@@ -249,13 +252,33 @@ namespace SettingsGui
                 }
                 g_dw->CreateTextFormat(fam, nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 20.f, L"tr-TR", &g_fmtTitle);
                 g_dw->CreateTextFormat(fam, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.f, L"tr-TR", &g_fmtSub);
-                g_dw->CreateTextFormat(fam, nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.f, L"tr-TR", &g_fmtSec);
                 g_dw->CreateTextFormat(fam, nullptr, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.f, L"tr-TR", &g_fmtBody);
                 g_dw->CreateTextFormat(fam, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 11.5f, L"tr-TR", &g_fmtSmall);
                 g_dw->CreateTextFormat(fam, nullptr, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 9.5f, L"tr-TR", &g_fmtBadge);
-                if (g_fmtBody) g_fmtBody->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+                // Tek satır metinlerde asla dikey kırılma olmasın: sığmayan kısım "..." ile kesilsin
+                DWRITE_TRIMMING trim = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+                if (g_fmtBody)
+                {
+                    g_dw->CreateEllipsisTrimmingSign(g_fmtBody, &g_trimSign);
+                    g_fmtBody->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                    g_fmtBody->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                    if (g_trimSign) g_fmtBody->SetTrimming(&trim, g_trimSign);
+                }
+                for (IDWriteTextFormat* f : { g_fmtTitle, g_fmtSub, g_fmtSmall })
+                {
+                    if (!f) continue;
+                    f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                    if (g_trimSign) f->SetTrimming(&trim, g_trimSign);
+                }
                 if (g_fmtSmall) g_fmtSmall->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                if (g_fmtBadge) { g_fmtBadge->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER); g_fmtBadge->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER); }
+                if (g_fmtSub) g_fmtSub->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                if (g_fmtBadge)
+                {
+                    g_fmtBadge->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                    g_fmtBadge->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                    g_fmtBadge->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                }
             }
             return g_fmtTitle && g_fmtBody && g_fmtSmall;
         }
@@ -357,6 +380,7 @@ namespace SettingsGui
 
         void Render(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float W, float H)
         {
+            if (W < 64.f || H < 64.f) return;
             g_hits.clear();
             LoadActiveIniControls(false);
 
@@ -365,7 +389,7 @@ namespace SettingsGui
 
             // ── Üst Başlık Çubuğu ──
             constexpr float kHeaderH = 68.f;
-            constexpr float kPanelW = 308.f;
+            float kPanelW = (W < 820.f) ? 268.f : 308.f;
             br->SetColor(kColPanel);
             rt->FillRectangle(D2D1::RectF(0, 0, W, kHeaderH), br);
             br->SetColor(kColBorder);
@@ -387,28 +411,33 @@ namespace SettingsGui
             int activeIdx = g_cbs.getActiveIndex ? g_cbs.getActiveIndex() : 0;
             bool paused = g_cbs.getPaused && g_cbs.getPaused();
 
+            bool compactHeader = (W < 760.f);
+            float btnW1 = compactHeader ? 84.f : 104.f;
+            float btnW2 = compactHeader ? 74.f : 108.f;
+            float btnW3 = compactHeader ? 78.f : 118.f;
+            float bx = W - 18.f;
+            DrawButton(rt, br, D2D1::RectF(bx - btnW1, 19.f, bx, 49.f), paused ? L"Devam Et" : L"Duraklat", BTN_PAUSE, false, paused);
+            bx -= btnW1 + 10.f;
+            DrawButton(rt, br, D2D1::RectF(bx - btnW2, 19.f, bx, 49.f), compactHeader ? L"Yenile" : L"Sahneleri Yenile", BTN_REFRESH);
+            bx -= btnW2 + 10.f;
+            DrawButton(rt, br, D2D1::RectF(bx - btnW3, 19.f, bx, 49.f), compactHeader ? L"Klasör" : L"Sahneler Klasörü", BTN_FOLDER);
+            float titleMaxX = fmaxf(120.f, bx - btnW3 - 14.f);
+
             br->SetColor(kColText);
-            rt->DrawText(L"AetherMesh", 10, g_fmtTitle, D2D1::RectF(60, 14, 280, 42), br);
+            rt->DrawText(L"AetherMesh", 10, g_fmtTitle, D2D1::RectF(60, 14, titleMaxX, 41), br);
             wchar_t sub[128];
             swprintf(sub, 128, L"%d sahne eklentisi yüklü  ·  %ls", sceneCount, paused ? L"Duraklatıldı" : L"Aktif");
             br->SetColor(kColMuted);
-            rt->DrawText(sub, static_cast<UINT32>(wcslen(sub)), g_fmtSub, D2D1::RectF(60, 40, 420, 60), br);
-
-            float bx = W - 20.f;
-            DrawButton(rt, br, D2D1::RectF(bx - 104.f, 19.f, bx, 49.f), paused ? L"Devam Et" : L"Duraklat", BTN_PAUSE, false, paused);
-            bx -= 114.f;
-            DrawButton(rt, br, D2D1::RectF(bx - 108.f, 19.f, bx, 49.f), L"Sahneleri Yenile", BTN_REFRESH);
-            bx -= 118.f;
-            DrawButton(rt, br, D2D1::RectF(bx - 118.f, 19.f, bx, 49.f), L"Sahneler Klasörü", BTN_FOLDER);
+            rt->DrawText(sub, static_cast<UINT32>(wcslen(sub)), g_fmtSub, D2D1::RectF(60, 41, titleMaxX, 59), br);
 
             // ── Sol Ana Alan: Kaydırılabilir Sahne Galerisi ──
             float gridRight = W - kPanelW;
             D2D1_RECT_F gridClip = D2D1::RectF(0, kHeaderH, gridRight, H);
             rt->PushAxisAlignedClip(gridClip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
-            float pad = 20.f, gap = 16.f;
-            float availW = gridRight - pad * 2.f;
-            int cols = (availW >= 620.f) ? 3 : 2;
+            float pad = 18.f, gap = 14.f;
+            float availW = fmaxf(160.f, gridRight - pad * 2.f);
+            int cols = (availW >= 610.f) ? 3 : ((availW >= 340.f) ? 2 : 1);
             float cardW = (availW - gap * (cols - 1)) / cols;
             float thumbH = cardW * (9.f / 16.f);
             float cardH = thumbH + 40.f;
@@ -453,11 +482,12 @@ namespace SettingsGui
                     }
                 }
 
-                // Sahne adı
+                // Sahne adı (tek satır, aktif rozeti varsa sağdan boşluk bırak)
                 const wchar_t* sname = g_cbs.getSceneName ? g_cbs.getSceneName(i) : L"";
+                float labelRight = isAct ? (cx + cardW - 60.f) : (cx + cardW - 12.f);
                 br->SetColor(isAct ? kColAccent : kColText);
                 rt->DrawText(sname, static_cast<UINT32>(wcslen(sname)), g_fmtBody,
-                             D2D1::RectF(cx + 12.f, cy + thumbH + 6.f, cx + cardW - 58.f, cy + cardH - 4.f), br);
+                             D2D1::RectF(cx + 12.f, cy + thumbH + 6.f, fmaxf(cx + 30.f, labelRight), cy + cardH - 4.f), br);
 
                 // Aktif rozeti
                 if (isAct)
@@ -496,10 +526,10 @@ namespace SettingsGui
             float pw = kPanelW - 36.f;
             float py = kHeaderH + 18.f;
 
-            // Alt sabit genel ayarlar bölümü (148 px)
-            constexpr float kGenH = 148.f;
-            float controlsTop = py + 52.f;
-            float controlsBot = H - kGenH - 8.f;
+            // Alt sabit genel ayarlar bölümü (140 px)
+            constexpr float kGenH = 140.f;
+            float controlsTop = py + 50.f;
+            float controlsBot = fmaxf(controlsTop + 20.f, H - kGenH - 6.f);
 
             const wchar_t* curName = (g_cbs.getSceneName && activeIdx >= 0 && activeIdx < sceneCount)
                 ? g_cbs.getSceneName(activeIdx) : L"Sahne";
@@ -605,6 +635,16 @@ namespace SettingsGui
             else if (cy + 34.f >= controlsTop && cy <= controlsBot)
             {
                 DrawButton(rt, br, D2D1::RectF(px, cy + 6.f, px + pw, cy + 34.f), L"Ayar Dosyasını (.ini) Aç", BTN_EDIT_INI);
+            }
+
+            // Sağ panel için ince kaydırma çubuğu
+            if (g_maxPanelScrollY > 1.f)
+            {
+                float pvH = controlsBot - controlsTop;
+                float barH = fmaxf(28.f, pvH * (pvH / ctrlTotalH));
+                float barY = controlsTop + (pvH - barH) * (g_panelScrollY / g_maxPanelScrollY);
+                br->SetColor(D2D1::ColorF(1.f, 1.f, 1.f, 0.16f));
+                rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(W - 6.f, barY + 2.f, W - 2.f, barY + barH - 2.f), 2.f, 2.f), br);
             }
             rt->PopAxisAlignedClip();
 
@@ -778,12 +818,16 @@ namespace SettingsGui
                 return 0;
             }
             case WM_SIZE:
+                if (w == SIZE_MINIMIZED) return 0;
                 if (g_rt)
                 {
                     UINT cw = LOWORD(l), ch = HIWORD(l);
-                    g_rt->Resize(D2D1::SizeU(cw, ch));
-                    g_winW = cw / g_dpiScale;
-                    g_winH = ch / g_dpiScale;
+                    if (cw > 0 && ch > 0)
+                    {
+                        g_rt->Resize(D2D1::SizeU(cw, ch));
+                        g_winW = cw / g_dpiScale;
+                        g_winH = ch / g_dpiScale;
+                    }
                 }
                 InvalidateRect(h, nullptr, FALSE);
                 return 0;
@@ -825,8 +869,9 @@ namespace SettingsGui
                 POINT pt = { static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)) };
                 ScreenToClient(h, &pt);
                 float mx = pt.x / g_dpiScale;
+                float kPanelW = (g_winW < 820.f) ? 268.f : 308.f;
                 float delta = static_cast<short>(HIWORD(w)) / 120.f * -48.f;
-                if (mx >= g_winW - 308.f) g_panelScrollY = Clampf(g_panelScrollY + delta, 0.f, g_maxPanelScrollY);
+                if (mx >= g_winW - kPanelW) g_panelScrollY = Clampf(g_panelScrollY + delta, 0.f, g_maxPanelScrollY);
                 else g_scrollY = Clampf(g_scrollY + delta, 0.f, g_maxScrollY);
                 InvalidateRect(h, nullptr, FALSE);
                 return 0;
@@ -853,8 +898,14 @@ namespace SettingsGui
             case WM_GETMINMAXINFO:
             {
                 auto* mmi = reinterpret_cast<MINMAXINFO*>(l);
-                mmi->ptMinTrackSize.x = 780;
-                mmi->ptMinTrackSize.y = 500;
+                float s = (g_dpiScale > 0.5f) ? g_dpiScale : 1.f;
+                if (h)
+                {
+                    UINT d = Platform::GetWindowDpi(h);
+                    if (d) s = d / 96.f;
+                }
+                mmi->ptMinTrackSize.x = static_cast<LONG>(860.f * s);
+                mmi->ptMinTrackSize.y = static_cast<LONG>(560.f * s);
                 return 0;
             }
             case WM_DESTROY:
@@ -895,9 +946,13 @@ namespace SettingsGui
     {
         g_inst = inst;
         g_cbs = cbs;
+        if (!g_iconBig) g_iconBig = Tray::LoadAppIcon(inst, 48);
+        if (!g_iconSmall) g_iconSmall = Tray::LoadAppIcon(inst, 24);
         WNDCLASSEXW wc = {};
         wc.cbSize = sizeof(wc);
         wc.hInstance = inst;
+        wc.hIcon = g_iconBig;
+        wc.hIconSm = g_iconSmall;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpfnWndProc = GuiProc;
         wc.lpszClassName = kWndClass;
@@ -916,15 +971,46 @@ namespace SettingsGui
         if (!EnsureFactories()) return;
         LoadActiveIniControls(true);
 
-        int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-        int ww = 1040, wh = 680;
-        int wx = (sw - ww) / 2, wy = (sh - wh) / 2;
+        // Çalışma alanını ve monitör DPI'sını doğru hesapla (200% HiDPI ekranda küçük açılma hatası düzeltildi!)
+        HDC sdc = GetDC(nullptr);
+        UINT dpi = static_cast<UINT>(GetDeviceCaps(sdc, LOGPIXELSX));
+        ReleaseDC(nullptr, sdc);
+        if (!dpi) dpi = 96;
+        float sc = dpi / 96.f;
 
+        RECT wa = {};
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+        int waW = wa.right - wa.left;
+        int waH = wa.bottom - wa.top;
+
+        int ww = static_cast<int>(1080.f * sc);
+        int wh = static_cast<int>(720.f * sc);
+        if (ww > static_cast<int>(waW * 0.92f)) ww = static_cast<int>(waW * 0.92f);
+        if (wh > static_cast<int>(waH * 0.92f)) wh = static_cast<int>(waH * 0.92f);
+        int wx = wa.left + (waW - ww) / 2;
+        int wy = wa.top + (waH - wh) / 2;
+
+        g_dpiScale = sc;
         g_hwnd = CreateWindowExW(
             0, kWndClass, L"AetherMesh — Galeri ve Ayarlar",
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             wx, wy, ww, wh, nullptr, nullptr, g_inst, nullptr);
         if (!g_hwnd) return;
+
+        // Gerçek pencere DPI'sına göre boyutu ince ayarla (çoklu monitör uyumlu)
+        UINT wd = Platform::GetWindowDpi(g_hwnd);
+        if (wd && wd != dpi)
+        {
+            sc = wd / 96.f;
+            g_dpiScale = sc;
+            ww = std::min(static_cast<int>(waW * 0.92f), static_cast<int>(1080.f * sc));
+            wh = std::min(static_cast<int>(waH * 0.92f), static_cast<int>(720.f * sc));
+            SetWindowPos(g_hwnd, nullptr, wa.left + (waW - ww) / 2, wa.top + (waH - wh) / 2, ww, wh, SWP_NOZORDER);
+        }
+
+        // Başlık çubuğu & görev çubuğu simgesini doğrudan ata (aynı handle yeniden kullanılır, sızıntı yok)
+        if (g_iconBig) SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(g_iconBig));
+        if (g_iconSmall) SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(g_iconSmall));
 
         // Windows 11 koyu başlık çubuğu & yuvarlatılmış köşeler
         BOOL dark = TRUE;

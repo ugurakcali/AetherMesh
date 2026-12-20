@@ -17,6 +17,7 @@ namespace App
     namespace
     {
         enum TimerId { TIMER_MON = 1, TIMER_TB = 2, TIMER_DIAG = 3, TIMER_TRIM = 4 };
+        constexpr UINT WM_OPEN_GUI_IPC = WM_APP + 2;
 
         SceneEngine g_engine;
         Tray::TrayIcon g_tray;
@@ -390,6 +391,11 @@ namespace App
                 }
                 return 0;
 
+            case WM_OPEN_GUI_IPC:
+                g_engine.SyncPlugins();
+                SettingsGui::Open();
+                return 0;
+
             case Tray::WM_TRAY:
                 if (l == WM_RBUTTONUP || l == WM_CONTEXTMENU)
                 {
@@ -534,13 +540,15 @@ namespace App
             return 0;
         }
 
-        // GUI PNG ekran görüntüsü (tanı): AetherMesh.exe --gui-snap <dosyaYolu>
+        // GUI PNG ekran görüntüsü (tanı): AetherMesh.exe --gui-snap <dosyaYolu> [genislik yukseklik]
         if (cmd)
         {
             if (const wchar_t* gp = wcsstr(cmd, L"--gui-snap "))
             {
                 wchar_t outPath[MAX_PATH] = {};
-                if (swscanf(gp + 11, L"%259ls", outPath) == 1 && outPath[0])
+                int gw = 1080, gh = 720;
+                int parsed = swscanf(gp + 11, L"%259ls %d %d", outPath, &gw, &gh);
+                if (parsed >= 1 && outPath[0])
                 {
                     Platform::InitWin32Apis();
                     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -554,7 +562,7 @@ namespace App
                             if (byId >= 0) g_engine.SetMode(byId, true);
                         }
                         WireGui();
-                        SettingsGui::SnapshotPng(outPath, 1080, 720);
+                        SettingsGui::SnapshotPng(outPath, gw, gh);
                         g_engine.Shutdown();
                     }
                     CoUninitialize();
@@ -564,7 +572,15 @@ namespace App
         }
 
         HANDLE mtx = CreateMutexW(nullptr, TRUE, L"AetherMesh.SingleInstance.v2");
-        if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+        if (GetLastError() == ERROR_ALREADY_EXISTS)
+        {
+            if (cmd && wcsstr(cmd, L"--gui"))
+            {
+                if (HWND existing = FindWindowW(L"AetherMeshMsg", L"AetherMesh"))
+                    PostMessageW(existing, WM_OPEN_GUI_IPC, 0, 0);
+            }
+            return 0;
+        }
         g_exitEvent = CreateEventW(nullptr, TRUE, FALSE, L"AetherMesh.Exit.v2");
 
         Platform::InitWin32Apis();
