@@ -1,0 +1,217 @@
+#include "scenes/scene_engine.h"
+#include "core/diag.h"
+#include "scenes/aurora.h"
+#include "scenes/fireflies.h"
+#include "scenes/neon_mesh.h"
+#include "scenes/rainy_city.h"
+#include "scenes/synthwave.h"
+
+#include <cstdio>
+
+bool SceneEngine::Init()
+{
+    if (!rc.Init()) return false;
+    if (!hud_.Init(rc.dw)) return false;
+
+    scenes_.clear();
+    scenes_.push_back(std::make_unique<NeonMeshScene>());
+    scenes_.push_back(std::make_unique<FirefliesScene>());
+    scenes_.push_back(std::make_unique<SynthwaveScene>());
+    scenes_.push_back(std::make_unique<AuroraScene>());
+    scenes_.push_back(std::make_unique<RainyCityScene>());
+
+    sceneNames_.clear();
+    for (const auto& s : scenes_) sceneNames_.push_back(s->Name());
+    return true;
+}
+
+void SceneEngine::Shutdown()
+{
+    if (IScene* cur = ActiveScene()) cur->OnExit();
+    scenes_.clear();
+    sceneNames_.clear();
+    hud_.Shutdown();
+    rc.Shutdown();
+}
+
+IScene* SceneEngine::ActiveScene()
+{
+    if (mode_ < 0 || mode_ >= static_cast<int>(scenes_.size())) return nullptr;
+    return scenes_[static_cast<size_t>(mode_)].get();
+}
+
+const wchar_t* SceneEngine::ActiveName() const
+{
+    if (mode_ < 0 || mode_ >= static_cast<int>(scenes_.size())) return L"";
+    return scenes_[static_cast<size_t>(mode_)]->Name();
+}
+
+void SceneEngine::Resize(int w, int h, float s)
+{
+    rc.Resize(w, h, s);
+    hud_.InvalidateLayout();
+    themeStamp_ = -100.0;
+}
+
+void SceneEngine::ReleaseDevice()
+{
+    if (IScene* cur = ActiveScene()) cur->OnDeviceLost();
+    hud_.InvalidateLayout();
+    rc.ReleaseDevice();
+    themeStamp_ = -100.0;
+}
+
+void SceneEngine::SetMode(int m, bool instant)
+{
+    if (scenes_.empty()) return;
+    if (m < 0 || m >= static_cast<int>(scenes_.size())) m = 0;
+
+    if (IScene* prev = ActiveScene()) prev->OnExit();
+    mode_ = m;
+    modeStart = instant ? -100.0 : Diag::Now();
+    if (IScene* next = ActiveScene()) next->OnEnter(rc);
+}
+
+// true: başarılı, false: cihaz kayboldu
+bool SceneEngine::Frame(double t, double dt)
+{
+    if (!rc.EnsureTarget()) return false;
+    double t0 = Diag::Now();
+
+    IScene* scene = ActiveScene();
+    if (!scene) return false;
+
+    float w = rc.pxW / rc.scale;
+    float h = rc.pxH / rc.scale;
+    if (w != rc.W || h != rc.H)
+    {
+        rc.W = w;
+        rc.H = h;
+        scene->OnResize(rc);
+        themeStamp_ = -100.0;
+    }
+
+    if (t - themeStamp_ > 2.0)
+    {
+        themeStamp_ = t;
+        rc.UpdateTheme();
+        scene->OnThemeChanged(rc);
+    }
+
+    // Ses analizi ve yumuşatma
+    bool active = Audio::Read(bandsRaw_);
+    musicVis_ += ((active ? 1.0 : 0.0) - musicVis_) * (1.0 - exp(-dt * 3.0));
+    double up = 1.0 - exp(-dt * 25.0);
+    double down = 1.0 - exp(-dt * 6.0);
+    for (int i = 0; i < Audio::Bands; i++)
+    {
+        float v = active ? bandsRaw_[i] : 0.f;
+        bands_[i] += static_cast<float>((v - bands_[i]) * (v > bands_[i] ? up : down));
+    }
+    bass_ = (bands_[0] + bands_[1] + bands_[2] + bands_[3]) / 4.0 * musicVis_;
+
+    // Fare takibi
+    POINT cp;
+    GetCursorPos(&cp);
+    mx_ = (cp.x - rc.originX) / rc.scale;
+    my_ = (cp.y - rc.originY) / rc.scale;
+    bool mouseMoved = false;
+    if (std::isnan(prevMx_) || fabsf(mx_ - prevMx_) + fabsf(my_ - prevMy_) > 0.5f)
+    {
+        if (!std::isnan(prevMx_)) lastMouseMove_ = t;
+        mouseMoved = true;
+    }
+    prevMx_ = mx_;
+    prevMy_ = my_;
+    mAct_ = Clampf(static_cast<float>(1.0 - (t - lastMouseMove_ - 2.5) / 1.5), 0.f, 1.f);
+    lively = Diag::g_forceLively || mAct_ > 0.f || musicVis_ > 0.02;
+
+    FrameState fs;
+    fs.t = t;
+    fs.dt = static_cast<float>(dt);
+    fs.mx = mx_;
+    fs.my = my_;
+    fs.mAct = mAct_;
+    fs.mouseMoved = mouseMoved;
+    fs.bass = bass_;
+    fs.musicVis = musicVis_;
+    fs.bands = bands_;
+
+    scene->Update(rc, fs);
+
+    rc.rt->BeginDraw();
+    rc.rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    D2D1_RECT_F full = D2D1::RectF(0, 0, rc.W, rc.H);
+
+    if (scene->UsesThemeBackground()) // kendi gökyüzünü çizen sahnelerde zemin boşuna boyanmasın
+    {
+        if (rc.bg) rc.rt->FillRectangle(full, rc.bg);
+        else rc.rt->Clear(D2D1::ColorF(0, 0, 0));
+
+        rc.FillGlow(rc.aur1,
+                    static_cast<float>(rc.W * (0.28 + 0.12 * sin(t * 0.05))),
+                    static_cast<float>(rc.H * (0.32 + 0.10 * cos(t * 0.037))),
+                    rc.W * 0.48f, rc.H * 0.55f);
+        rc.FillGlow(rc.aur2,
+                    static_cast<float>(rc.W * (0.74 + 0.10 * cos(t * 0.043))),
+                    static_cast<float>(rc.H * (0.70 + 0.09 * sin(t * 0.051))),
+                    rc.W * 0.42f, rc.H * 0.50f);
+    }
+
+    scene->Draw(rc, fs);
+
+    // Sahne değişiminde yumuşak açılış: zemini üstte giderek saydamlaştır
+    float fade = Clampf(static_cast<float>((t - modeStart) / 1.2), 0.f, 1.f);
+    if (fade < 1.f && rc.bg)
+    {
+        rc.bg->SetOpacity(1.f - fade);
+        rc.rt->FillRectangle(full, rc.bg);
+        rc.bg->SetOpacity(1.f);
+    }
+
+    if (rc.vign && scene->UsesThemeBackground())
+        rc.rt->FillRectangle(full, rc.vign);
+
+    hud_.Draw(rc, musicVis_, bands_);
+
+    double tE = Diag::Now();
+    HRESULT hr = rc.rt->EndDraw();
+    perfDraw += tE - t0;
+    perfEnd += Diag::Now() - tE;
+
+    if (hr == static_cast<HRESULT>(D2DERR_RECREATE_TARGET))
+    {
+        Diag::Log(L"cihaz kayboldu, yeniden oluşturuluyor");
+        ReleaseDevice();
+        return false;
+    }
+    return true;
+}
+
+void SceneEngine::SnapshotPng(const wchar_t* path, double t)
+{
+    auto onLost = [this] {
+        if (IScene* cur = ActiveScene()) cur->OnDeviceLost();
+        hud_.InvalidateLayout();
+        themeStamp_ = -100.0;
+    };
+    auto render = [this, t] {
+        Frame(t, 0.016);
+    };
+    rc.SnapshotPng(path, onLost, render);
+}
+
+void SceneEngine::SnapshotAll(const wchar_t* dir)
+{
+    int keep = mode_;
+    for (int s = 0; s < SceneCount(); s++)
+    {
+        SetMode(s, true); // açılış geçişi olmadan
+        double t = Diag::Now();
+        if (IScene* cur = ActiveScene()) cur->WarmUp(rc, t);
+        wchar_t path[MAX_PATH];
+        swprintf(path, MAX_PATH, L"%lsAetherMesh_sahne%d.png", dir, s);
+        SnapshotPng(path, t);
+    }
+    SetMode(keep);
+}

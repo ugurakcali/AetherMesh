@@ -1,0 +1,30 @@
+# Build outputs
+build/
+*.exe
+*.o
+*.obj
+*.d
+*.pdb
+*.ilk
+*.lib
+*.exp
+
+# Runtime diagnostics & snapshots
+AetherMesh.log
+AetherMesh.diag
+AetherMesh.forcerun
+AetherMesh.lively
+AetherMesh.half
+AetherMesh.scene
+AetherMesh.snap
+AetherMesh.snapall
+AetherMesh_snapshot.png
+AetherMesh_sahne*.png
+
+# Editors & OS
+.vscode/
+.vs/
+.idea/
+*.user
+Thumbs.db
+Desktop.ini
