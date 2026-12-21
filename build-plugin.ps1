@@ -45,8 +45,12 @@ if ($Name -eq "all") {
 foreach ($dir in $Targets) {
     $srcs = @(Get-ChildItem -Path $dir.FullName -Filter "*.cpp" | ForEach-Object { $_.FullName })
     if (-not $srcs) { continue }
-    $outDll = Join-Path $ScenesDir "$($dir.Name).dll"
-    Write-Host "[PLUGIN] $($dir.Name) -> scenes\$($dir.Name).dll ($Config)"
+    $expDir = Join-Path $ScenesDir "deneysel"
+    $isExp = (Test-Path (Join-Path $expDir "$($dir.Name).ini")) -or (Test-Path (Join-Path $expDir "$($dir.Name).dll"))
+    $outDir = if ($isExp) { $expDir } else { $ScenesDir }
+    $outDll = Join-Path $outDir "$($dir.Name).dll"
+    $relOut = if ($isExp) { "scenes\deneysel\$($dir.Name).dll" } else { "scenes\$($dir.Name).dll" }
+    Write-Host "[PLUGIN] $($dir.Name) -> $relOut ($Config)"
     & clang++ @CxxFlags @srcs @LinkFlags @Libs -o $outDll
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $sizeKB = [math]::Round((Get-Item $outDll).Length / 1KB, 1)
