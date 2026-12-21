@@ -165,14 +165,24 @@ bool SceneEngine::Frame(double t, double dt)
     mx_ = (cp.x - rc.originX) / rc.scale;
     my_ = (cp.y - rc.originY) / rc.scale;
     bool mouseMoved = false;
+    bool overDesktop = false;
+    if (HWND under = WindowFromPoint(cp))
+    {
+        wchar_t cls[64] = {};
+        GetClassNameW(under, cls, 64);
+        overDesktop = (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") ||
+                       !wcscmp(cls, L"SHELLDLL_DefView") || !wcscmp(cls, L"SysListView32") ||
+                       !wcscmp(cls, L"AetherMeshWall"));
+    }
     if (std::isnan(prevMx_) || fabsf(mx_ - prevMx_) + fabsf(my_ - prevMy_) > 0.5f)
     {
-        if (!std::isnan(prevMx_)) lastMouseMove_ = t;
-        mouseMoved = true;
+        // Başka bir pencerede çalışırken masaüstü duvar kağıdını 60-74 FPS'e fırlatma
+        if (!std::isnan(prevMx_) && overDesktop) lastMouseMove_ = t;
+        mouseMoved = overDesktop;
     }
     prevMx_ = mx_;
     prevMy_ = my_;
-    mAct_ = Clampf(static_cast<float>(1.0 - (t - lastMouseMove_ - 2.5) / 1.5), 0.f, 1.f);
+    mAct_ = Clampf(static_cast<float>(1.0 - (t - lastMouseMove_ - 2.0) / 1.2), 0.f, 1.f);
     lively = Diag::g_forceLively || mAct_ > 0.f || musicVis_ > 0.02;
 
     FrameState fs;
@@ -197,14 +207,21 @@ bool SceneEngine::Frame(double t, double dt)
         if (rc.bg) rc.rt->FillRectangle(full, rc.bg);
         else rc.rt->Clear(D2D1::ColorF(0, 0, 0));
 
-        rc.FillGlow(rc.aur1,
-                    static_cast<float>(rc.W * (0.28 + 0.12 * sin(t * 0.05))),
-                    static_cast<float>(rc.H * (0.32 + 0.10 * cos(t * 0.037))),
-                    rc.W * 0.48f, rc.H * 0.55f);
-        rc.FillGlow(rc.aur2,
-                    static_cast<float>(rc.W * (0.74 + 0.10 * cos(t * 0.043))),
-                    static_cast<float>(rc.H * (0.70 + 0.09 * sin(t * 0.051))),
-                    rc.W * 0.42f, rc.H * 0.50f);
+        float a1x = static_cast<float>(rc.W * (0.28 + 0.12 * sin(t * 0.05)));
+        float a1y = static_cast<float>(rc.H * (0.32 + 0.10 * cos(t * 0.037)));
+        float a1rx = rc.W * 0.48f, a1ry = rc.H * 0.55f;
+        if (rc.aur1Bmp)
+            rc.rt->DrawBitmap(rc.aur1Bmp, D2D1::RectF(a1x - a1rx, a1y - a1ry, a1x + a1rx, a1y + a1ry), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        else
+            rc.FillGlow(rc.aur1, a1x, a1y, a1rx, a1ry);
+
+        float a2x = static_cast<float>(rc.W * (0.74 + 0.10 * cos(t * 0.043)));
+        float a2y = static_cast<float>(rc.H * (0.70 + 0.09 * sin(t * 0.051)));
+        float a2rx = rc.W * 0.42f, a2ry = rc.H * 0.50f;
+        if (rc.aur2Bmp)
+            rc.rt->DrawBitmap(rc.aur2Bmp, D2D1::RectF(a2x - a2rx, a2y - a2ry, a2x + a2rx, a2y + a2ry), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        else
+            rc.FillGlow(rc.aur2, a2x, a2y, a2rx, a2ry);
     }
 
     scene->Draw(rc, fs);
@@ -217,13 +234,19 @@ bool SceneEngine::Frame(double t, double dt)
         rc.bg->SetOpacity(1.f);
     }
 
-    if (rc.vign && scene->UsesThemeBackground())
-        rc.rt->FillRectangle(full, rc.vign);
+    if (scene->UsesThemeBackground())
+    {
+        if (rc.vignBmp)
+            rc.rt->DrawBitmap(rc.vignBmp, full, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        else if (rc.vign)
+            rc.rt->FillRectangle(full, rc.vign);
+    }
 
     hud_.Draw(rc, musicVis_, bands_);
 
     double tE = Diag::Now();
     HRESULT hr = rc.rt->EndDraw();
+    if (SUCCEEDED(hr)) hr = rc.PresentFrame();
     perfDraw += tE - t0;
     perfEnd += Diag::Now() - tE;
 

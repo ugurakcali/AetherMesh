@@ -25,9 +25,9 @@ namespace
     {
         Settings cfg;
         BakedLayer bgBaked;
-        ID2D1RadialGradientBrush* corona1 = nullptr;
-        ID2D1RadialGradientBrush* corona2 = nullptr;
-        ID2D1RadialGradientBrush* gleam = nullptr;
+        GlowSprite corona1Spr;
+        GlowSprite corona2Spr;
+        GlowSprite gleamSpr;
         ID2D1LinearGradientBrush* ringGrad = nullptr;
         std::vector<Dust> dust;
         float peak[28] = {};
@@ -50,7 +50,7 @@ namespace
         void ReleaseDevice()
         {
             bgBaked.Release();
-            SafeRelease(corona1); SafeRelease(corona2); SafeRelease(gleam); SafeRelease(ringGrad);
+            corona1Spr.Release(); corona2Spr.Release(); gleamSpr.Release(); SafeRelease(ringGrad);
         }
 
         void ReleaseAll() { ReleaseDevice(); dust.clear(); builtW = builtH = 0.f; }
@@ -75,25 +75,25 @@ namespace
 
         void EnsureBrushes(const AetherHostApi* h)
         {
-            if (corona1 && corona2 && gleam && ringGrad) return;
+            if (corona1Spr.bmp && corona2Spr.bmp && gleamSpr.bmp && ringGrad) return;
             ReleaseDevice();
             AetherColor3 c1 = Hex(cfg.col1), c2 = Hex(cfg.col2);
-            corona1 = RadialStops(h, {
+            corona1Spr.Bake(h, {
                 { 0.00f, CF(Lighten(c1, 0.35f), 0.38f) },
                 { 0.38f, CF(c1, 0.18f) },
                 { 0.72f, CF(c2, 0.05f) },
                 { 1.00f, CF(c2, 0.00f) }
-            });
-            corona2 = RadialStops(h, {
+            }, 192);
+            corona2Spr.Bake(h, {
                 { 0.00f, CF(c2, 0.22f) },
                 { 0.55f, CF(c2, 0.07f) },
                 { 1.00f, CF(Hex(cfg.colBg), 0.00f) }
-            });
-            gleam = RadialStops(h, {
+            }, 192);
+            gleamSpr.Bake(h, {
                 { 0.00f, CF(Hex(0xffffff), 0.92f) },
                 { 0.22f, CF(Lighten(c1, 0.5f), 0.42f) },
                 { 1.00f, CF(c1, 0.00f) }
-            });
+            }, 64);
             ringGrad = LinBrush(h, -220.f, -220.f, 220.f, 220.f, {
                 { 0.0f, CF(Lighten(c1, 0.5f), 1.f) },
                 { 0.5f, CF(c1, 0.85f) },
@@ -164,8 +164,8 @@ namespace
         float R = fminf(h->W, h->H) * 0.21f * s->cfg.size * (1.f + bassF * 0.05f);
         float ft = static_cast<float>(fs->t) * s->cfg.speed;
 
-        if (s->corona2) { s->corona2->SetOpacity(fminf(1.f, 0.85f + bassF * 0.35f)); FillGlow(h, s->corona2, cx, cy, R * 3.4f, R * 3.1f); }
-        if (s->corona1) { s->corona1->SetOpacity(fminf(1.f, 0.90f + bassF * 0.35f)); FillGlow(h, s->corona1, cx, cy, R * 1.92f, R * 1.92f); }
+        s->corona2Spr.Draw(h, cx, cy, R * 3.4f, R * 3.1f, fminf(1.f, 0.85f + bassF * 0.35f));
+        s->corona1Spr.Draw(h, cx, cy, R * 1.92f, R * 1.92f, fminf(1.f, 0.90f + bassF * 0.35f));
 
         AetherColor3 c1 = Hex(s->cfg.col1), c2 = Hex(s->cfg.col2);
 
@@ -227,13 +227,10 @@ namespace
         h->rt->DrawEllipse(D2D1::Ellipse(Point2F(cx, cy), R - 0.8f, R - 0.8f), h->solid, 0.9f);
 
         // Yavaşça dolaşan zarif "elmas yüzük" tutulma parlaması
-        if (s->gleam)
         {
             float ga = -0.82f + sinf(ft * 0.22f) * 0.28f;
             float gx = cx + cosf(ga) * R, gy = cy + sinf(ga) * R;
-            s->gleam->SetOpacity(fminf(1.f, 0.82f + bassF * 0.28f));
-            FillGlow(h, s->gleam, gx, gy, R * 0.36f, R * 0.36f);
-            s->gleam->SetOpacity(1.f);
+            s->gleamSpr.Draw(h, gx, gy, R * 0.36f, R * 0.36f, fminf(1.f, 0.82f + bassF * 0.28f));
         }
     }
 

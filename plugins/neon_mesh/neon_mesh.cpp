@@ -30,7 +30,8 @@ namespace
         Rng rng{ 0x9E3779B9u };
         ID2D1LinearGradientBrush* lines[kLinkBuckets] = {};
         ID2D1LinearGradientBrush* mlines[kMouseBuckets] = {};
-        ID2D1RadialGradientBrush* cglow = nullptr;
+        GlowSprite glowSpr[2];
+        GlowSprite cursorSpr;
 
         std::vector<Particle> ps;
         std::vector<TrailPt> trail;
@@ -54,12 +55,14 @@ namespace
         {
             for (auto& b : lines) SafeRelease(b);
             for (auto& b : mlines) SafeRelease(b);
-            SafeRelease(cglow);
+            glowSpr[0].Release();
+            glowSpr[1].Release();
+            cursorSpr.Release();
         }
 
         void EnsureBrushes(const AetherHostApi* h)
         {
-            if (lines[0] && mlines[0] && cglow) return;
+            if (lines[0] && mlines[0] && glowSpr[0].bmp && cursorSpr.bmp) return;
             if (!h->rt) return;
             ReleaseBrushes();
 
@@ -85,7 +88,9 @@ namespace
                 }
                 s->Release();
             }
-            cglow = Radial(h, h->theme.a2, 0.16f);
+            glowSpr[0].BakeRadial(h, h->theme.a1, 0.45f, 64);
+            glowSpr[1].BakeRadial(h, h->theme.a2, 0.45f, 64);
+            cursorSpr.BakeRadial(h, h->theme.a2, 0.16f, 128);
         }
 
         void SyncParticles(const AetherHostApi* h)
@@ -298,7 +303,7 @@ namespace
         for (const auto& p : s->ps)
         {
             float r = p.r * 4.2f * pulse;
-            FillGlow(h, p.tone ? h->glow2 : h->glow1, p.x, p.y, r, r);
+            s->glowSpr[p.tone ? 1 : 0].Draw(h, p.x, p.y, r, r, 1.f);
         }
 
         h->solid->SetColor(CF(Lighten(h->theme.a1, 0.55f), 1.f));
@@ -310,11 +315,7 @@ namespace
 
         if (fs->mAct > 0.01f)
         {
-            if (s->cglow)
-            {
-                s->cglow->SetOpacity(fs->mAct);
-                FillGlow(h, s->cglow, fs->mx, fs->my, 150.f, 150.f);
-            }
+            s->cursorSpr.Draw(h, fs->mx, fs->my, 150.f, 150.f, fs->mAct);
             AetherColor3 tc = Lighten(h->theme.a2, 0.35f);
             for (size_t i = 1; i < s->trail.size(); i++)
             {

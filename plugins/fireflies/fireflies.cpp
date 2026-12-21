@@ -22,7 +22,8 @@ namespace
         Settings cfg;
         Rng rng{ 0xF12EF11Eu };
         Shape hill[2], moon;
-        ID2D1RadialGradientBrush* warmGlow = nullptr;
+        GlowSprite warmSpr;
+        GlowSprite orbSpr[2];
         std::vector<Fly> flies;
         float builtW = 0.f, builtH = 0.f;
 
@@ -43,7 +44,9 @@ namespace
             hill[0].ReleaseAll();
             hill[1].ReleaseAll();
             moon.ReleaseAll();
-            SafeRelease(warmGlow);
+            warmSpr.Release();
+            orbSpr[0].Release();
+            orbSpr[1].Release();
             flies.clear();
             builtW = builtH = 0.f;
         }
@@ -124,12 +127,9 @@ namespace
             float b = 0.12f + 0.88f * powf(0.5f + 0.5f * sinf(static_cast<float>(fs->t * f.fr * 1.7) + f.ph), 6.f);
             b = fminf(1.f, b * (1.0f + bassF * 0.8f));
 
-            ID2D1RadialGradientBrush* g = f.warm ? warmGlow : h->glow2;
-            if (!g) return;
+            const GlowSprite& g = f.warm ? warmSpr : orbSpr[1];
             float r = f.sz * (5.f + 4.f * b);
-            g->SetOpacity(b);
-            FillGlow(h, g, f.x, f.y, r, r);
-            g->SetOpacity(1.f);
+            g.Draw(h, f.x, f.y, r, r, b);
 
             h->solid->SetColor(f.warm
                 ? CF(Lighten(Hex(cfg.colWarm), 0.35f), 0.35f + 0.65f * b)
@@ -140,21 +140,26 @@ namespace
 
     void* PlgCreate(const AetherHostApi* h) { auto* s = new FirefliesInst(); bool d = false, c = false; s->ReadSettings(h, d, c); return s; }
     void PlgDestroy(void* inst) { auto* s = static_cast<FirefliesInst*>(inst); if (s) { s->ReleaseAll(); delete s; } }
-    void PlgOnEnter(void* inst, const AetherHostApi* h) { auto* s = static_cast<FirefliesInst*>(inst); bool d = false, c = false; s->ReadSettings(h, d, c); if (d) s->flies.clear(); if (c) SafeRelease(s->warmGlow); }
+    void PlgOnEnter(void* inst, const AetherHostApi* h) { auto* s = static_cast<FirefliesInst*>(inst); bool d = false, c = false; s->ReadSettings(h, d, c); if (d) s->flies.clear(); if (c) s->warmSpr.Release(); }
     void PlgOnExit(void* inst) { static_cast<FirefliesInst*>(inst)->ReleaseAll(); }
     void PlgOnResize(void* inst, const AetherHostApi*) { static_cast<FirefliesInst*>(inst)->ReleaseAll(); }
     void PlgOnDeviceLost(void* inst)
     {
         auto* s = static_cast<FirefliesInst*>(inst);
         s->hill[0].ReleaseRealization(); s->hill[1].ReleaseRealization(); s->moon.ReleaseRealization();
-        SafeRelease(s->warmGlow);
+        s->warmSpr.Release(); s->orbSpr[0].Release(); s->orbSpr[1].Release();
+    }
+    void PlgOnThemeChanged(void* inst, const AetherHostApi*)
+    {
+        auto* s = static_cast<FirefliesInst*>(inst);
+        s->orbSpr[0].Release(); s->orbSpr[1].Release();
     }
     void PlgOnConfigReload(void* inst, const AetherHostApi* h)
     {
         auto* s = static_cast<FirefliesInst*>(inst);
         bool d = false, c = false; s->ReadSettings(h, d, c);
         if (d) s->flies.clear();
-        if (c) SafeRelease(s->warmGlow);
+        if (c) s->warmSpr.Release();
     }
 
     void PlgUpdate(void* inst, const AetherHostApi* h, const AetherFrameState* fs)
@@ -192,19 +197,20 @@ namespace
     {
         auto* s = static_cast<FirefliesInst*>(inst);
         if (!s->hill[0].geo || fabsf(s->builtW - h->W) > 1.f || fabsf(s->builtH - h->H) > 1.f) s->BuildHills(h);
-        if (!s->warmGlow) s->warmGlow = Radial(h, Hex(s->cfg.colWarm), 0.5f);
+        if (!s->warmSpr.bmp) s->warmSpr.BakeRadial(h, Hex(s->cfg.colWarm), 0.5f, 64);
+        if (!s->orbSpr[0].bmp) s->orbSpr[0].BakeRadial(h, h->theme.a1, 0.45f, 64);
+        if (!s->orbSpr[1].bmp) s->orbSpr[1].BakeRadial(h, h->theme.a2, 0.45f, 64);
 
         for (int i = 0; i < 9; i++)
         {
             float fx = fmodf(i * 0.618f + 0.1f, 1.f) * h->W;
             float fy = h->H * (1.1f - fmodf(static_cast<float>(fs->t * 0.004 * (1 + i % 3)) + i * 0.37f, 1.2f));
             float r = 40.f + 70.f * fmodf(i * 0.41f, 1.f);
-            ID2D1RadialGradientBrush* g = (i & 1) ? h->glow1 : h->glow2;
-            if (g) { g->SetOpacity(0.12f); FillGlow(h, g, fx, fy, r, r); g->SetOpacity(1.f); }
+            s->orbSpr[i & 1].Draw(h, fx, fy, r, r, 0.12f);
         }
 
         float mxp = h->W * 0.14f, myp = h->H * 0.18f, mr = h->H * 0.045f;
-        if (s->warmGlow) { s->warmGlow->SetOpacity(0.35f); FillGlow(h, s->warmGlow, mxp, myp, mr * 3.2f, mr * 3.2f); s->warmGlow->SetOpacity(1.f); }
+        s->warmSpr.Draw(h, mxp, myp, mr * 3.2f, mr * 3.2f, 0.35f);
         h->solid->SetColor(D2D1::ColorF(1.0f, 0.97f, 0.86f, 0.92f));
         DrawShape(h, s->moon, h->solid, D2D1::Matrix3x2F::Translation(mxp, myp));
 
@@ -221,7 +227,7 @@ namespace
         AETHER_PLUGIN_API_VERSION, sizeof(AetherSceneDesc),
         L"fireflies", L"Ateşböcekleri", AETHER_SCENE_USES_THEME_BG,
         PlgCreate, PlgDestroy, PlgOnEnter, PlgOnExit, PlgOnResize,
-        PlgOnDeviceLost, nullptr, PlgOnConfigReload, PlgUpdate, PlgDraw, PlgWarmUp
+        PlgOnDeviceLost, PlgOnThemeChanged, PlgOnConfigReload, PlgUpdate, PlgDraw, PlgWarmUp
     };
 }
 

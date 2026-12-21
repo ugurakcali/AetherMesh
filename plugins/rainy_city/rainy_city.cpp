@@ -29,7 +29,7 @@ namespace
         Shape city[3], win[6];
         BakedLayer baked;
         ID2D1LinearGradientBrush *ctSky = nullptr, *ctStreet = nullptr;
-        ID2D1RadialGradientBrush *ctGlow[3] = {}, *ctHaze = nullptr;
+        GlowSprite ctGlowSpr[3];
         std::vector<Drop> drops;
         std::vector<Splash> splashes;
         std::vector<Sign> signs;
@@ -50,7 +50,7 @@ namespace
             cfg = next;
         }
 
-        void ReleaseBrushes() { SafeRelease(ctSky); SafeRelease(ctStreet); for (auto& b : ctGlow) SafeRelease(b); SafeRelease(ctHaze); baked.Release(); }
+        void ReleaseBrushes() { SafeRelease(ctSky); SafeRelease(ctStreet); for (auto& g : ctGlowSpr) g.Release(); baked.Release(); }
         void ReleaseAll() { ReleaseBrushes(); for (auto& s : city) s.ReleaseAll(); for (auto& s : win) s.ReleaseAll(); drops.clear(); splashes.clear(); signs.clear(); flick.clear(); builtW = builtH = 0.f; }
 
         void BuildCity(const AetherHostApi* h)
@@ -178,8 +178,7 @@ namespace
         {
             s->ctSky = LinBrush(h, 0, 0, 0, street, { GS(0.f, 0x04030b, 1.f), GS(0.45f, 0x120a24, 1.f), GS(0.75f, 0x2a1238, 1.f), GS(1.f, 0x4a1a4c, 1.f) });
             s->ctStreet = LinBrush(h, 0, street, 0, h->H, { GS(0.f, 0x140b22, 1.f), GS(1.f, 0x030208, 1.f) });
-            for (int c = 0; c < 3; c++) s->ctGlow[c] = Radial(h, neon[c], 0.55f);
-            s->ctHaze = Radial(h, neon[0], 0.16f);
+            for (int c = 0; c < 3; c++) s->ctGlowSpr[c].BakeRadial(h, neon[c], 0.55f, 96);
         }
         if (!s->ctSky || !s->ctStreet) return;
 
@@ -210,18 +209,17 @@ namespace
         for (size_t i = 0; i < s->signs.size() && !(skip & 4); i++)
         {
             const auto& sg = s->signs[i];
-            if (!s->ctGlow[sg.col]) continue;
+            if (!s->ctGlowSpr[sg.col].bmp) continue;
             float cyc = fmodf(static_cast<float>(fs->t) * 0.37f + i * 1.618f, 9.f);
             bool off = cyc > 8.6f && fmodf(static_cast<float>(fs->t) * 23.f, 1.f) < 0.5f;
             float b = (off ? 0.12f : 1.f) * (1.f + bassF * 0.5f);
             float cx = sg.x + sg.w / 2.f, cy = sg.y + sg.h / 2.f;
 
-            s->ctGlow[sg.col]->SetOpacity(fminf(1.f, 0.55f * b));
-            FillGlow(h, s->ctGlow[sg.col], cx, cy, sg.w * 0.9f + 26.f, sg.h * 0.7f + 26.f);
-            s->ctGlow[sg.col]->SetOpacity(fminf(1.f, 0.35f * b));
-            FillGlow(h, s->ctGlow[sg.col], cx + sinf(static_cast<float>(fs->t) * 1.7f + i) * 3.f,
-                     street + (h->H - street) * 0.45f, sg.w * 0.8f + 10.f, (h->H - street) * 0.55f);
-            s->ctGlow[sg.col]->SetOpacity(1.f);
+            s->ctGlowSpr[sg.col].Draw(h, cx, cy, sg.w * 0.9f + 26.f, sg.h * 0.7f + 26.f, fminf(1.f, 0.55f * b));
+            s->ctGlowSpr[sg.col].Draw(h, cx + sinf(static_cast<float>(fs->t) * 1.7f + i) * 3.f,
+                                      street + (h->H - street) * 0.45f,
+                                      sg.w * 0.8f + 10.f, (h->H - street) * 0.55f,
+                                      fminf(1.f, 0.35f * b));
 
             h->solid->SetColor(CF(Lighten(neon[sg.col], 0.45f), fminf(1.f, 0.95f * b)));
             h->rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sg.x, sg.y, sg.x + sg.w, sg.y + sg.h), 2, 2), h->solid);

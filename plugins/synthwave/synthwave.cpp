@@ -22,7 +22,7 @@ namespace
         Starfield stars;
         Shape mb, rb, mf, rf;
         ID2D1LinearGradientBrush *swSky = nullptr, *swGround = nullptr, *swSun = nullptr, *swGrid = nullptr;
-        ID2D1RadialGradientBrush *swGlow = nullptr;
+        GlowSprite swGlowSpr;
         double swZ = 0.0;
         float builtW = 0.f, builtH = 0.f;
 
@@ -40,7 +40,7 @@ namespace
             cfg = next;
         }
 
-        void ReleaseBrushes() { SafeRelease(swSky); SafeRelease(swGround); SafeRelease(swSun); SafeRelease(swGrid); SafeRelease(swGlow); }
+        void ReleaseBrushes() { SafeRelease(swSky); SafeRelease(swGround); SafeRelease(swSun); SafeRelease(swGrid); swGlowSpr.Release(); }
         void ReleaseAll() { ReleaseBrushes(); stars.ReleaseAll(); mb.ReleaseAll(); rb.ReleaseAll(); mf.ReleaseAll(); rf.ReleaseAll(); swZ = 0.0; builtW = builtH = 0.f; }
     };
 
@@ -88,7 +88,7 @@ namespace
                 { 0.12f, CF(Hex(s->cfg.colGrid), 0.35f) },
                 { 1.f, CF(Lighten(Hex(s->cfg.colGrid), 0.25f), 1.f) }
             });
-            s->swGlow = Radial(h, Hex(s->cfg.colSunBot), 0.32f);
+            s->swGlowSpr.BakeRadial(h, Hex(s->cfg.colSunBot), 0.32f, 128);
         }
         if (!s->swSky || !s->swGround || !s->swSun || !s->swGrid) return;
 
@@ -98,7 +98,7 @@ namespace
         s->stars.Draw(h, fs->t, -par * 6.f);
 
         float R = h->H * 0.2f, sx = h->W / 2.f - par * 14.f, sy = hy - R * 0.38f, pulse = 1.f + bassF * 0.3f;
-        FillGlow(h, s->swGlow, sx, sy, R * 2.4f * pulse, R * 2.0f * pulse);
+        s->swGlowSpr.Draw(h, sx, sy, R * 2.4f * pulse, R * 2.0f * pulse, 1.f);
         s->swSun->SetStartPoint(Point2F(0, sy - R)); s->swSun->SetEndPoint(Point2F(0, sy + R));
         h->rt->FillEllipse(D2D1::Ellipse(Point2F(sx, sy), R, R), s->swSun);
 
@@ -112,7 +112,7 @@ namespace
             float half = sqrtf(fmaxf(0.f, R * R - (y - sy) * (y - sy))) + 1.f;
             h->rt->FillRectangle(D2D1::RectF(sx - half, y, sx + half, y1), s->swSky);
         }
-        if (s->swGlow) { s->swGlow->SetOpacity(0.8f); FillGlow(h, s->swGlow, h->W / 2.f, hy, h->W * 0.65f, h->H * 0.09f); s->swGlow->SetOpacity(1.f); }
+        s->swGlowSpr.Draw(h, h->W / 2.f, hy, h->W * 0.65f, h->H * 0.09f, 0.8f);
 
         auto tb = D2D1::Matrix3x2F::Translation(-par * 10.f, 0);
         auto tf = D2D1::Matrix3x2F::Translation(-par * 22.f, 0);

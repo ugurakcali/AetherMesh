@@ -29,7 +29,7 @@ namespace
         Rng rng{ 0x5A1C0A11u };
         Starfield stars;
         BakedLayer bgBaked;
-        ID2D1RadialGradientBrush* moonGlow = nullptr;
+        GlowSprite moonGlowSpr;
         ID2D1PathGeometry* petalGeo = nullptr;
         float builtW = 0.f, builtH = 0.f;
         std::vector<Petal> petals;
@@ -51,7 +51,7 @@ namespace
             cfg = next;
         }
 
-        void ReleaseDevice() { bgBaked.Release(); SafeRelease(moonGlow); }
+        void ReleaseDevice() { bgBaked.Release(); moonGlowSpr.Release(); }
         void ReleaseAll() { ReleaseDevice(); stars.ReleaseAll(); SafeRelease(petalGeo); petals.clear(); builtW = builtH = 0.f; }
 
         void EnsurePetalGeo(const AetherHostApi* h)
@@ -290,7 +290,7 @@ namespace
     {
         auto* s = static_cast<SakuraInst*>(inst);
         if (s->petals.empty() || fabsf(s->builtW - h->W) > 1.f || fabsf(s->builtH - h->H) > 1.f) s->InitPetals(h);
-        if (!s->moonGlow) s->moonGlow = Radial(h, Hex(s->cfg.colPetal), 0.22f);
+        if (!s->moonGlowSpr.bmp) s->moonGlowSpr.BakeRadial(h, Hex(s->cfg.colPetal), 0.22f, 128);
         s->EnsurePetalGeo(h);
         s->BakeBg(h);
         if (!s->bgBaked.Draw(h)) h->rt->Clear(CF(Hex(s->cfg.colSkyTop), 1.f));
@@ -300,22 +300,13 @@ namespace
         float bassF = static_cast<float>(fs->bass) * s->cfg.bassReact;
         float moonX = h->W * 0.30f, moonY = h->H * 0.31f, mr = fminf(h->W, h->H) * 0.088f;
 
-        if (bassF > 0.02f && s->moonGlow)
-        {
-            s->moonGlow->SetOpacity(fminf(1.f, bassF * 0.75f));
-            FillGlow(h, s->moonGlow, moonX, moonY, mr * (3.2f + bassF * 1.1f), mr * (3.2f + bassF * 1.1f));
-            s->moonGlow->SetOpacity(1.f);
-        }
+        if (bassF > 0.02f)
+            s->moonGlowSpr.Draw(h, moonX, moonY, mr * (3.2f + bassF * 1.1f), mr * (3.2f + bassF * 1.1f), fminf(1.f, bassF * 0.75f));
 
         s->stars.Draw(h, fs->t, 0.f, 2);
 
         // Yumuşak, doğal ay ışığı göl yansıması
-        if (s->moonGlow)
-        {
-            s->moonGlow->SetOpacity(0.24f);
-            FillGlow(h, s->moonGlow, moonX, hy + (h->H - hy) * 0.42f, mr * 2.2f, (h->H - hy) * 0.55f);
-            s->moonGlow->SetOpacity(1.f);
-        }
+        s->moonGlowSpr.Draw(h, moonX, hy + (h->H - hy) * 0.42f, mr * 2.2f, (h->H - hy) * 0.55f, 0.24f);
         AetherColor3 cM = Hex(s->cfg.colMoon);
         float scY = Clampf(h->H / 1080.f, 0.35f, 2.0f);
         for (int i = 0; i < 20; i++)

@@ -216,4 +216,62 @@ namespace AetherSdk
             return true;
         }
     };
+
+    // Radyal gradyan parıltıyı bir kez kompakt bir bitmape fırınlar; her karede canlı shader
+    // yerine DrawBitmap ile çizilerek GPU yükünü ciddi ölçüde düşürür (kalite kaybı olmadan).
+    struct GlowSprite
+    {
+        ID2D1Bitmap* bmp = nullptr;
+
+        void Release() { SafeRelease(bmp); }
+
+        void Bake(const AetherHostApi* h, std::initializer_list<D2D1_GRADIENT_STOP> stops, UINT32 px = 128)
+        {
+            if (bmp || !h || !h->rt) return;
+            ID2D1BitmapRenderTarget* rt = nullptr;
+            if (FAILED(h->rt->CreateCompatibleRenderTarget(
+                    D2D1::SizeF(static_cast<float>(px), static_cast<float>(px)),
+                    D2D1::SizeU(px, px),
+                    &rt)))
+                return;
+
+            ID2D1GradientStopCollection* sc = nullptr;
+            ID2D1RadialGradientBrush* rb = nullptr;
+            float half = px * 0.5f;
+            float rad = half - 1.f;
+            if (SUCCEEDED(rt->CreateGradientStopCollection(stops.begin(), static_cast<UINT32>(stops.size()), &sc)))
+            {
+                rt->CreateRadialGradientBrush(
+                    D2D1::RadialGradientBrushProperties(Point2F(half, half), Point2F(0, 0), rad, rad),
+                    sc, &rb);
+                sc->Release();
+            }
+
+            rt->BeginDraw();
+            rt->Clear(D2D1::ColorF(0.f, 0.f, 0.f, 0.f));
+            if (rb)
+            {
+                rt->FillEllipse(D2D1::Ellipse(Point2F(half, half), rad, rad), rb);
+                rb->Release();
+            }
+            if (SUCCEEDED(rt->EndDraw()))
+                rt->GetBitmap(&bmp);
+            rt->Release();
+        }
+
+        void BakeRadial(const AetherHostApi* h, AetherColor3 c, float alpha, UINT32 px = 64)
+        {
+            Bake(h, { { 0.f, CF(c, alpha) }, { 1.f, CF(c, 0.f) } }, px);
+        }
+
+        void Draw(const AetherHostApi* h, float cx, float cy, float rx, float ry, float opacity = 1.f) const
+        {
+            if (!bmp || opacity <= 0.002f) return;
+            h->rt->DrawBitmap(
+                bmp,
+                D2D1::RectF(cx - rx, cy - ry, cx + rx, cy + ry),
+                opacity > 1.f ? 1.f : opacity,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        }
+    };
 }

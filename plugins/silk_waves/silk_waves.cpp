@@ -131,9 +131,9 @@ namespace
 
         float bassF = static_cast<float>(fs->bass) * s->cfg.bassReact;
         float ft = static_cast<float>(fs->t) * s->cfg.speed;
-        // Ultra pürüzsüz eğri: 160 nokta + sakin frekanslar
-        constexpr int kPts = 160;
-        std::vector<D2D1_POINT_2F> curve(kPts + 1);
+        // Yumuşak eğri: 96 nokta yığın dizisi (her kare heap tahsisi yok!)
+        constexpr int kPts = 96;
+        D2D1_POINT_2F curve[kPts + 1];
 
         for (int w = 0; w < kWaveCount; w++)
         {
@@ -153,7 +153,7 @@ namespace
                     float dx = (u - mxU) * 3.8f;
                     y += myOff * expf(-dx * dx) * fs->mAct;
                 }
-                curve[static_cast<size_t>(i)] = Point2F(u * h->W, y);
+                curve[i] = Point2F(u * h->W, y);
             }
 
             // İpek dolgu katmanı
@@ -162,7 +162,7 @@ namespace
             if (fillGeo && s->fills[w])
             {
                 sink->BeginFigure(curve[0], D2D1_FIGURE_BEGIN_FILLED);
-                sink->AddLines(curve.data() + 1, kPts);
+                sink->AddLines(curve + 1, kPts);
                 sink->AddLine(Point2F(h->W, h->H));
                 sink->AddLine(Point2F(0.f, h->H));
                 sink->EndFigure(D2D1_FIGURE_END_CLOSED);
@@ -176,7 +176,7 @@ namespace
             if (lineGeo && s->sheen[w])
             {
                 sink->BeginFigure(curve[0], D2D1_FIGURE_BEGIN_HOLLOW);
-                sink->AddLines(curve.data() + 1, kPts);
+                sink->AddLines(curve + 1, kPts);
                 sink->EndFigure(D2D1_FIGURE_END_OPEN);
                 sink->Close(); sink->Release();
 

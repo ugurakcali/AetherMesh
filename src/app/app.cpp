@@ -33,6 +33,7 @@ namespace App
         bool g_manualPause = false;
         bool g_autoPause = false;
         bool g_taskbarClear = false;
+        HWND g_lastFg = nullptr;
         bool g_exiting = false;
         bool g_quit = false;
         bool g_cycle = false; // her 30 dakikada bir sonraki sahneye geç
@@ -141,6 +142,7 @@ namespace App
             if (g_layout.newLayout && !SetLayeredWindowAttributes(g_wall, 0, 255, LWA_ALPHA))
                 Diag::Log(L"SetLayeredWindowAttributes başarısız: %lu", GetLastError());
 
+            g_engine.rc.allowFlip = !g_layout.newLayout; // Windows 10/klasik WorkerW'de DXGI Flip-Model; 24H2 WS_EX_LAYERED'da güvenli yedek yol
             g_engine.SetHwnd(g_wall);
             Reposition();
             g_engine.Frame(Diag::Now(), 0.016); // örtülü başlasa bile ilk kare hazır olsun (masaüstü siyah görünmesin)
@@ -193,12 +195,20 @@ namespace App
 
             g_autoPause = (c.maximized || c.fullscreen) && !Diag::g_forceRun;
             bool wantClear = !(c.maximized || c.fullscreen);
+            HWND fg = GetForegroundWindow();
             if (wantClear != g_taskbarClear)
             {
                 g_taskbarClear = wantClear;
+                g_lastFg = fg;
                 Platform::TaskbarApply(wantClear);
-                if (wantClear) SetTimer(g_msgWnd, TIMER_TB, 120, nullptr);
+                if (wantClear) SetTimer(g_msgWnd, TIMER_TB, 150, nullptr);
                 else KillTimer(g_msgWnd, TIMER_TB);
+            }
+            else if (wantClear && fg != g_lastFg)
+            {
+                // Odak değiştiğinde (ör. Başlat Menüsü/Görev Çubuğu) tek atımlık şeffaflık tazeleme; sürekli DWM yükü yaratmaz
+                g_lastFg = fg;
+                SetTimer(g_msgWnd, TIMER_TB, 150, nullptr);
             }
 
             wchar_t reason[160];
@@ -380,7 +390,11 @@ namespace App
             {
             case WM_TIMER:
                 if (w == TIMER_MON) MonitorTick();
-                else if (w == TIMER_TB) { if (g_taskbarClear && !g_exiting) Platform::TaskbarApply(true); }
+                else if (w == TIMER_TB)
+                {
+                    KillTimer(h, TIMER_TB);
+                    if (g_taskbarClear && !g_exiting) Platform::TaskbarApply(true);
+                }
                 else if (w == TIMER_DIAG) DiagTick();
                 else if (w == TIMER_TRIM)
                 {
@@ -654,8 +668,8 @@ namespace App
             if (Running())
             {
                 double t = Diag::Now();
-                // Fare/müzik etkinken ~60 fps, sakinken ~30 fps
-                double budget = g_engine.lively ? (1.0 / 60.0 - 0.004) : (1.0 / 30.0 - 0.006);
+                // Fare masaüstünde/müzik etkinken ~60 fps, sakinken ~24 fps (kalite kaybı olmadan düşük GPU)
+                double budget = g_engine.lively ? (1.0 / 60.0 - 0.004) : (1.0 / 24.0 - 0.003);
                 if (t - last >= budget)
                 {
                     double dt = fmin(0.05, t - last);

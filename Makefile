@@ -24,7 +24,7 @@ DEPS := $(patsubst src/%.cpp,$(BUILD)/%.d,$(SRCS))
 
 CXXFLAGS := -std=c++17 -O2 -DNDEBUG -Wall -Wextra -Wno-unused-parameter -finput-charset=UTF-8 -ffunction-sections -fdata-sections -Isrc -MMD -MP
 LDFLAGS  := -mwindows -municode -static -Wl,--gc-sections -s
-LDLIBS   := -ld2d1 -ldwrite -ldwmapi -lole32 -lwindowscodecs -lpsapi -lshell32 -lgdi32 -luser32 -ladvapi32 -lcomdlg32 -luuid
+LDLIBS   := -ld2d1 -ld3d11 -ldxgi -ldwrite -ldwmapi -lole32 -lwindowscodecs -lpsapi -lshell32 -lgdi32 -luser32 -ladvapi32 -lcomdlg32 -luuid
 
 .PHONY: all clean
 

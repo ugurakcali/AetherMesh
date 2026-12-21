@@ -49,7 +49,7 @@ if ($Config -eq "Release") {
 }
 
 $Libs = @(
-    "-ld2d1", "-ldwrite", "-ldwmapi", "-lole32", "-lwindowscodecs",
+    "-ld2d1", "-ld3d11", "-ldxgi", "-ldwrite", "-ldwmapi", "-lole32", "-lwindowscodecs",
     "-lpsapi", "-lshell32", "-lgdi32", "-luser32", "-ladvapi32", "-lcomdlg32", "-luuid"
 )
 

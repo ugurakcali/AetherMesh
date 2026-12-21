@@ -3,6 +3,8 @@
 #include "core/common.h"
 
 #include <d2d1_2.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
 #include <dwrite.h>
 #include <functional>
 #include <initializer_list>
@@ -24,14 +26,24 @@ struct RenderContext
 {
     // cihazdan bağımsız
     ID2D1Factory* factory = nullptr;
+    ID2D1Factory1* factory1 = nullptr;
     IDWriteFactory* dw = nullptr;
     ID2D1StrokeStyle* roundCap = nullptr;
 
     // cihaza bağlı
     ID2D1RenderTarget* rt = nullptr;      // etkin hedef (pencere ya da tanı için WIC)
-    ID2D1HwndRenderTarget* hrt = nullptr; // pencere hedefi (rt ile aynı nesne, ayrı referans tutmaz)
+    ID2D1HwndRenderTarget* hrt = nullptr; // yedek yol (24H2 WS_EX_LAYERED / D3D11 başarısızsa)
     ID2D1DeviceContext1* dc1 = nullptr;   // geometry realization için (Windows 8.1+)
     ID2D1SolidColorBrush* solid = nullptr;
+
+    // DXGI Flip-Model sunum hattı (DWM blt-kopya maliyetini ortadan kaldırır)
+    ID3D11Device* d3d = nullptr;
+    ID2D1Device* d2dDev = nullptr;
+    ID2D1DeviceContext* dc = nullptr;
+    IDXGISwapChain1* swap = nullptr;
+    ID2D1Bitmap1* swapBmp = nullptr;
+    bool allowFlip = true;
+    bool usingFlip = false;
 
     // zamana bağlı ortak tema fırçaları
     ID2D1LinearGradientBrush* bg = nullptr;
@@ -42,6 +54,13 @@ struct RenderContext
     ID2D1RadialGradientBrush* glow2 = nullptr;
     ID2D1RadialGradientBrush* vign = nullptr;
 
+    // Fırınlanmış tema arka plan dokuları (tam ekran canlı gradyan yerine DrawBitmap)
+    ID2D1Bitmap* aur1Bmp = nullptr;
+    ID2D1Bitmap* aur2Bmp = nullptr;
+    ID2D1Bitmap* vignBmp = nullptr;
+    float bakedW = 0.f, bakedH = 0.f;
+    C3 bakedA1 = { -1, -1, -1 }, bakedA2 = { -1, -1, -1 };
+
     HWND hwnd = nullptr;
     int pxW = 0, pxH = 0, originX = 0, originY = 0;
     float scale = 1.f, W = 0.f, H = 0.f;
@@ -51,11 +70,15 @@ struct RenderContext
     bool Init();
     void Shutdown();
     bool EnsureTarget();
+    bool CreateFlipTarget();
+    bool BindSwapBackBuffer();
     void InitTargetRes();
     void Resize(int w, int h, float s);
     void ReleaseThemeRes();
     void ReleaseDevice();
     void UpdateTheme();
+    void BakeThemeBitmaps();
+    HRESULT PresentFrame();
 
     bool SnapshotPng(const wchar_t* path,
                      const std::function<void()>& onDeviceLost,

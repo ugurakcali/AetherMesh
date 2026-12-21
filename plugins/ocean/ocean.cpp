@@ -28,10 +28,11 @@ namespace
         Settings cfg;
         Rng rng{ 0x0CE4A101u };
         BakedLayer bgBaked;
-        ID2D1RadialGradientBrush* jGlow[2] = {};
-        ID2D1RadialGradientBrush* jCore[2] = {};
-        ID2D1RadialGradientBrush* pGlow[2] = {};
-        ID2D1RadialGradientBrush* rayGlow = nullptr;
+        GlowSprite jGlowSpr[2];
+        GlowSprite jCoreSpr[2];
+        GlowSprite pGlowSpr[2];
+        GlowSprite raySpr;
+        ID2D1PathGeometry* domeGeo = nullptr;
         std::vector<Mote> motes;
         std::vector<Jelly> jellies;
         float builtW = 0.f, builtH = 0.f;
@@ -55,8 +56,9 @@ namespace
         void ReleaseDevice()
         {
             bgBaked.Release();
-            SafeRelease(rayGlow);
-            for (int i = 0; i < 2; i++) { SafeRelease(jGlow[i]); SafeRelease(jCore[i]); SafeRelease(pGlow[i]); }
+            raySpr.Release();
+            SafeRelease(domeGeo);
+            for (int i = 0; i < 2; i++) { jGlowSpr[i].Release(); jCoreSpr[i].Release(); pGlowSpr[i].Release(); }
         }
 
         void ReleaseAll()
@@ -101,40 +103,59 @@ namespace
 
         void EnsureBrushes(const AetherHostApi* h)
         {
-            if (rayGlow && jGlow[0] && jCore[0] && pGlow[0]) return;
+            if (raySpr.bmp && jGlowSpr[0].bmp && jCoreSpr[0].bmp && pGlowSpr[0].bmp && domeGeo) return;
             ReleaseDevice();
             AetherColor3 c1 = Hex(cfg.colJelly1);
             AetherColor3 c2 = Hex(cfg.colJelly2);
 
-            // Kenarları tamamen eriyen hacimsel radyal ışık hüzmesi (sert dikdörtgen kenarı YOK!)
-            rayGlow = RadialStops(h, {
+            // Kenarları tamamen eriyen hacimsel ışık hüzmesi sprite'ı (canlı radyal gradyan yerine DrawBitmap!)
+            raySpr.Bake(h, {
                 { 0.00f, CF(Lighten(c1, 0.55f), 0.14f) },
                 { 0.36f, CF(c1, 0.065f) },
                 { 0.72f, CF(Hex(cfg.colTop), 0.018f) },
                 { 1.00f, CF(Hex(cfg.colBot), 0.000f) }
-            });
-            jGlow[0] = RadialStops(h, {
+            }, 128);
+            jGlowSpr[0].Bake(h, {
                 { 0.00f, CF(Lighten(c1, 0.4f), 0.30f) },
                 { 0.42f, CF(c1, 0.10f) },
                 { 1.00f, CF(c1, 0.00f) }
-            });
-            jGlow[1] = RadialStops(h, {
+            }, 128);
+            jGlowSpr[1].Bake(h, {
                 { 0.00f, CF(Lighten(c2, 0.4f), 0.28f) },
                 { 0.42f, CF(c2, 0.09f) },
                 { 1.00f, CF(c2, 0.00f) }
-            });
-            jCore[0] = RadialStops(h, {
+            }, 128);
+            jCoreSpr[0].Bake(h, {
                 { 0.00f, CF(Lighten(c1, 0.72f), 0.82f) },
                 { 0.45f, CF(c1, 0.42f) },
                 { 1.00f, CF(c1, 0.00f) }
-            });
-            jCore[1] = RadialStops(h, {
+            }, 128);
+            jCoreSpr[1].Bake(h, {
                 { 0.00f, CF(Lighten(c2, 0.72f), 0.78f) },
                 { 0.45f, CF(c2, 0.40f) },
                 { 1.00f, CF(c2, 0.00f) }
-            });
-            pGlow[0] = Radial(h, c1, 0.42f);
-            pGlow[1] = Radial(h, c2, 0.38f);
+            }, 128);
+            pGlowSpr[0].BakeRadial(h, c1, 0.42f, 64);
+            pGlowSpr[1].BakeRadial(h, c2, 0.38f, 64);
+
+            // Birim ölçekli denizanası kubbe geometrisini bir kez oluştur (her kare tahsis yok!)
+            ID2D1GeometrySink* sink = nullptr;
+            domeGeo = NewPath(h, &sink);
+            if (domeGeo)
+            {
+                constexpr float dH = 0.74f;
+                sink->BeginFigure(Point2F(-1.f, 0.08f), D2D1_FIGURE_BEGIN_FILLED);
+                sink->AddBezier(D2D1::BezierSegment(
+                    Point2F(-1.06f, -dH * 1.16f),
+                    Point2F( 1.06f, -dH * 1.16f),
+                    Point2F( 1.f, 0.08f)));
+                sink->AddBezier(D2D1::BezierSegment(
+                    Point2F( 0.50f, 0.22f),
+                    Point2F(-0.50f, 0.22f),
+                    Point2F(-1.f, 0.08f)));
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->Close(); sink->Release();
+            }
         }
 
         void BakeBg(const AetherHostApi* h)
@@ -196,14 +217,13 @@ namespace
             auto xf = D2D1::Matrix3x2F::Rotation(tiltDeg) * D2D1::Matrix3x2F::Translation(jx, jy);
             h->rt->SetTransform(xf);
 
-            // Geniş yumuşak biyolüminesans hale
-            if (jGlow[j.tone])
-            {
-                jGlow[j.tone]->SetOpacity(depthAlpha * fminf(1.f, 0.85f + bassF * 0.3f));
-                FillGlow(h, jGlow[j.tone], 0.f, R * 0.25f, R * 2.9f, R * 2.6f);
-            }
+            // Geniş yumuşak biyolüminesans hale (önceden fırınlanmış sprite)
+            jGlowSpr[j.tone].Draw(h, 0.f, R * 0.25f, R * 2.9f, R * 2.6f,
+                                  depthAlpha * fminf(1.f, 0.85f + bassF * 0.3f));
 
-            // İnce, ipeksi dalgalı dokunaçlar (12 katmanlı segment ile tam pürüzsüz eğri!)
+            // İnce, ipeksi dalgalı dokunaçlar (yakın denizanasında 7, uzakta 5 yumuşak segment)
+            const int segs = (j.scale >= 0.8f) ? 7 : 5;
+            const float invSegs = 1.f / segs;
             for (int k = -4; k <= 4; k++)
             {
                 float off = k * R * 0.17f;
@@ -212,9 +232,9 @@ namespace
                 float baseA = (isOral ? 0.34f : 0.22f) * depthAlpha;
                 float px = off, py = R * 0.06f;
 
-                for (int s = 1; s <= 12; s++)
+                for (int s = 1; s <= segs; s++)
                 {
-                    float u = s / 12.f;
+                    float u = s * invSegs;
                     float sway = sinf(ft * 1.1f + j.ph + u * 3.8f + k * 0.65f) * (3.f + u * 20.f) * j.scale;
                     float nx = off * (1.f - u * 0.22f) + sway;
                     float ny = R * 0.06f + u * tLen * 3.6f;
@@ -225,35 +245,18 @@ namespace
                 }
             }
 
-            // Dış yumuşak kubbe + iç parlak organ parıltısı (çizgisiz, ışıldayan cam görünümü)
-            ID2D1GeometrySink* sink = nullptr;
-            ID2D1PathGeometry* dome = NewPath(h, &sink);
-            if (dome)
+            // Dış yumuşak kubbe (önbellekli birim geometri) + iç parlak organ parıltısı
+            if (domeGeo)
             {
-                sink->BeginFigure(Point2F(-R, R * 0.08f), D2D1_FIGURE_BEGIN_FILLED);
-                sink->AddBezier(D2D1::BezierSegment(
-                    Point2F(-R * 1.06f, -domeH * 1.16f),
-                    Point2F( R * 1.06f, -domeH * 1.16f),
-                    Point2F( R, R * 0.08f)));
-                sink->AddBezier(D2D1::BezierSegment(
-                    Point2F( R * 0.50f, R * 0.22f),
-                    Point2F(-R * 0.50f, R * 0.22f),
-                    Point2F(-R, R * 0.08f)));
-                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                sink->Close(); sink->Release();
-
+                h->rt->SetTransform(D2D1::Matrix3x2F::Scale(R, R) * xf);
                 h->solid->SetColor(CF(col, 0.16f * depthAlpha));
-                h->rt->FillGeometry(dome, h->solid);
-                if (jCore[j.tone])
-                {
-                    jCore[j.tone]->SetOpacity(depthAlpha * (0.85f + bassF * 0.25f));
-                    FillGlow(h, jCore[j.tone], 0.f, -domeH * 0.22f, R * 0.82f, domeH * 0.62f);
-                }
-                // Yumuşak üst parıltı yayı
+                h->rt->FillGeometry(domeGeo, h->solid);
                 h->solid->SetColor(CF(Lighten(col, 0.62f), 0.42f * depthAlpha));
-                h->rt->DrawGeometry(dome, h->solid, fmaxf(0.8f, 1.35f * j.scale));
-                dome->Release();
+                h->rt->DrawGeometry(domeGeo, h->solid, fmaxf(0.8f, 1.35f * j.scale) / fmaxf(1.f, R));
+                h->rt->SetTransform(xf);
             }
+            jCoreSpr[j.tone].Draw(h, 0.f, -domeH * 0.22f, R * 0.82f, domeH * 0.62f,
+                                  depthAlpha * (0.85f + bassF * 0.25f));
 
             // İnce iç kaburga çizgileri
             h->solid->SetColor(CF(Lighten(col, 0.55f), 0.18f * depthAlpha));
@@ -320,8 +323,8 @@ namespace
         float bassF = static_cast<float>(fs->bass) * s->cfg.bassReact;
         float ft = static_cast<float>(fs->t) * s->cfg.speed;
 
-        // Kenarları tamamen yumuşak hacimsel ışık hüzmeleri (döndürülmüş uzun radyal parıltı)
-        if (s->rayGlow)
+        // Kenarları tamamen yumuşak hacimsel ışık hüzmeleri (fırınlanmış sprite + DrawBitmap!)
+        if (s->raySpr.bmp)
         {
             for (int i = 0; i < 6; i++)
             {
@@ -331,10 +334,8 @@ namespace
                 float a = (0.58f + 0.42f * sinf(ft * 0.24f + i * 1.9f)) * (1.f + bassF * 0.25f);
                 auto m = D2D1::Matrix3x2F::Rotation(-15.f + (i - 2.5f) * 1.4f) * D2D1::Matrix3x2F::Translation(x, -h->H * 0.04f);
                 h->rt->SetTransform(m);
-                s->rayGlow->SetOpacity(fminf(1.f, a));
-                FillGlow(h, s->rayGlow, 0.f, ry * 0.35f, rx, ry);
+                s->raySpr.Draw(h, 0.f, ry * 0.35f, rx, ry, fminf(1.f, a));
             }
-            s->rayGlow->SetOpacity(1.f);
             h->rt->SetTransform(D2D1::Matrix3x2F::Identity());
         }
 
@@ -342,22 +343,17 @@ namespace
         for (int i = static_cast<int>(s->jellies.size()) - 1; i >= 0; i--)
             s->DrawJellyfish(h, s->jellies[static_cast<size_t>(i)], fs, bassF);
 
-        // Yumuşak derin deniz planktonları / bokeh
+        // Yumuşak derin deniz planktonları / bokeh (sprite + tek solid brush geçişi)
         AetherColor3 c1 = Lighten(Hex(s->cfg.colJelly1), 0.50f);
         AetherColor3 c2 = Lighten(Hex(s->cfg.colJelly2), 0.50f);
         for (const auto& p : s->motes)
         {
             float pulse = 0.22f + 0.78f * (0.5f + 0.5f * sinf(ft * p.sp + p.ph));
-            if (p.r > 1.3f && s->pGlow[p.tone])
-            {
-                s->pGlow[p.tone]->SetOpacity(pulse * 0.45f * p.depth);
-                FillGlow(h, s->pGlow[p.tone], p.x, p.y, p.r * 5.5f, p.r * 5.5f);
-            }
+            if (p.r > 1.3f)
+                s->pGlowSpr[p.tone].Draw(h, p.x, p.y, p.r * 5.5f, p.r * 5.5f, pulse * 0.45f * p.depth);
             h->solid->SetColor(CF(p.tone ? c2 : c1, pulse * 0.75f * p.depth));
             h->rt->FillEllipse(D2D1::Ellipse(Point2F(p.x, p.y), p.r * 0.85f, p.r * 0.85f), h->solid);
         }
-        if (s->pGlow[0]) s->pGlow[0]->SetOpacity(1.f);
-        if (s->pGlow[1]) s->pGlow[1]->SetOpacity(1.f);
     }
 
     const AetherSceneDesc kDesc = {

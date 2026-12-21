@@ -90,9 +90,9 @@ namespace
         float glyphW = 32.f;      // DIP karşılığı
         float glyphH = 32.f;
 
-        ID2D1RadialGradientBrush* headGlow = nullptr;
-        ID2D1RadialGradientBrush* accentGlow = nullptr;
-        ID2D1RadialGradientBrush* cursorGlow = nullptr;
+        GlowSprite headGlowSpr;
+        GlowSprite accentGlowSpr;
+        GlowSprite cursorGlowSpr;
         ID2D1LinearGradientBrush* scanBrush = nullptr;
 
         std::vector<Column> cols;
@@ -131,9 +131,9 @@ namespace
         {
             bgBaked.Release();
             SafeRelease(atlas);
-            SafeRelease(headGlow);
-            SafeRelease(accentGlow);
-            SafeRelease(cursorGlow);
+            headGlowSpr.Release();
+            accentGlowSpr.Release();
+            cursorGlowSpr.Release();
             SafeRelease(scanBrush);
         }
 
@@ -326,11 +326,11 @@ namespace
 
         void EnsureBrushes(const AetherHostApi* h)
         {
-            if (headGlow && accentGlow && cursorGlow && scanBrush && atlas) return;
+            if (headGlowSpr.bmp && accentGlowSpr.bmp && cursorGlowSpr.bmp && scanBrush && atlas) return;
             if (!atlas) BuildAtlas(h);
-            if (!headGlow) headGlow = Radial(h, Hex(cfg.colBody), 0.24f);
-            if (!accentGlow) accentGlow = Radial(h, Hex(cfg.colAccent), 0.28f);
-            if (!cursorGlow) cursorGlow = Radial(h, Hex(cfg.colAccent), 0.15f);
+            if (!headGlowSpr.bmp) headGlowSpr.BakeRadial(h, Hex(cfg.colBody), 0.24f, 64);
+            if (!accentGlowSpr.bmp) accentGlowSpr.BakeRadial(h, Hex(cfg.colAccent), 0.28f, 64);
+            if (!cursorGlowSpr.bmp) cursorGlowSpr.BakeRadial(h, Hex(cfg.colAccent), 0.15f, 128);
             if (!scanBrush)
             {
                 scanBrush = LinBrush(h, 0, 0, 0, 72.f, {
@@ -587,13 +587,10 @@ namespace
         }
 
         // Fare etrafındaki yumuşak kuantum halesi
-        if (fs->mAct > 0.02f && self->cfg.mouseReact > 0.f && self->cursorGlow && glowMul > 0.05f)
-        {
-            self->cursorGlow->SetOpacity(fs->mAct * fminf(1.f, glowMul));
-            FillGlow(h, self->cursorGlow, fs->mx, fs->my, 150.f, 150.f);
-        }
+        if (fs->mAct > 0.02f && self->cfg.mouseReact > 0.f && glowMul > 0.05f)
+            self->cursorGlowSpr.Draw(h, fs->mx, fs->my, 150.f, 150.f, fs->mAct * fminf(1.f, glowMul));
 
-        // Öncü glif parıltıları (küçük, renkli neon hale — beyaz top görünümü yok!)
+        // Öncü glif parıltıları (fırınlanmış sprite — canlı radyal gradyan yerine DrawBitmap)
         if (glowMul > 0.05f)
         {
             for (const auto& c : self->cols)
@@ -604,11 +601,10 @@ namespace
                 float nearM = (fs->mAct > 0.f && self->cfg.mouseReact > 0.f)
                     ? Clampf((1.f - fabsf(px - fs->mx) / mouseR) * fs->mAct * self->cfg.mouseReact, 0.f, 1.f)
                     : 0.f;
-                ID2D1RadialGradientBrush* g = (isGlitch || nearM > 0.35f) ? self->accentGlow : self->headGlow;
-                if (!g) continue;
+                const GlowSprite& g = (isGlitch || nearM > 0.35f) ? self->accentGlowSpr : self->headGlowSpr;
                 float r = c.cell * (c.layer == 2 ? 1.08f : 0.88f) * (1.f + bassF * 0.20f);
-                g->SetOpacity(fminf(1.f, c.alphaMul * 0.65f * glowMul));
-                FillGlow(h, g, px + c.cell * 0.5f, c.y + c.cell * 0.45f, r, r * 1.15f);
+                g.Draw(h, px + c.cell * 0.5f, c.y + c.cell * 0.45f, r, r * 1.15f,
+                       fminf(1.f, c.alphaMul * 0.65f * glowMul));
             }
         }
 
