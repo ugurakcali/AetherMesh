@@ -24,6 +24,7 @@ Windows 10/11 için saf C++17, Win32, Direct2D, DirectWrite ve WASAPI loopback i
   9. `sakura` — **Gece Sakurası** (Fraktal kiraz dalı, dolunay yansıması ve 3B yapraklar)
   10. `silk_waves` — **Sıvı İpek** (Katmanlı neon dalga şeritleri)
   11. `synthwave` — **Retro Gün Batımı**
+  12. `escher_citadel` — **İmkânsız Mimari** (Escher: sonsuz merdiven, yukarı akan su, denizde gündüz yansıması; açılışta bir kez ışın izlemeyle fırınlanır)
 - **Ses Tepkili (WASAPI Loopback + FFT)** — 28 bantlı gerçek zamanlı ses spektrumu ve bas tepkisi.
 - **Akıllı Güç Yönetimi** — Tam ekran/büyütülmüş pencere algılandığında otomatik duraklatma (%0 CPU, %0 GPU, ~2–4 MB RAM).
 
