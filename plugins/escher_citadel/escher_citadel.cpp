@@ -297,7 +297,7 @@ namespace
                     // ayın yerinde güneş: suda titreyen ışık yolu
                     float path = fabsf(X - l.moonX) / (S * (1.0f + h * 0.34f));
                     float gl = Noise(sx * 2.6f + 40.f, 81.f * logf(1.f + 0.16f * h), 61);
-                    float g = expf(-path * path * 0.9f) * (0.30f + 0.70f * Smooth(0.52f, 0.80f, gl)) * expf(-h * 0.16f);
+                    float g = expf(-path * path * 0.9f) * (0.30f + 0.70f * Smooth(0.52f, 0.80f, gl)) * expf(-h * 0.27f);
                     col = Screen(col, (c.day ? V3{ 1.f, 0.86f, 0.58f } : moon * 0.7f) * (g * 0.95f));
                     // çok ince yatay dalga çizgileri
                     float ln = Noise(sx * 0.9f, 73.f * logf(1.f + 0.22f * h), 77);
@@ -396,7 +396,7 @@ namespace
             const float left = 10.0f, right = 8.1f, up = 11.9f;
             const float x0 = floorf((l.ox - left * l.S) * k), y0 = floorf((l.oy - up * l.S) * k);
             const int W = static_cast<int>((left + right) * S) + 2;
-            const int H = static_cast<int>(fminf((l.H + l.S * 0.4f) * k - y0, (up + 16.f) * S)) + 1;
+            const int H = static_cast<int>(fminf((l.H + l.S * 0.4f) * k - y0, (up + 23.f) * S)) + 1;
             a.citX = x0 / k;
             a.citY = y0 / k;
             Tracer t{ sc, look, S, l.ox * k - x0, l.oy * k - y0 };
